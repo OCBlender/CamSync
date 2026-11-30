@@ -114,6 +114,46 @@ public struct CamSyncSettings: Codable, Equatable, Sendable {
         try enc.encode(self).write(to: url, options: .atomic)
     }
 
+    private enum CodingKeys: String, CodingKey {
+        case inputDeviceUID, inputDeviceName, channelLeft, channelRight
+        case sampleRate, segmentMinutes, localRecordingDir, uploadDir
+        case alignMode, cameraDir, outputDir, windowMinutes
+        case targetLUFS, maxGainDB, audioFormat, keepCameraAudio
+        case ngEnabled, ngPhrases, ngTailSeconds, ngLocale, ngFolderName
+        case hotkey, language, launchAtLogin, onboardingCompleted
+    }
+
+    /// 显式编码：对带有非 nil 默认值的可选字段（channelRight / targetLUFS / hotkey）
+    /// 写入显式 null，确保“主动关闭”重开 App 后不会被还原为默认值。
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(inputDeviceUID, forKey: .inputDeviceUID)
+        try c.encodeIfPresent(inputDeviceName, forKey: .inputDeviceName)
+        try c.encode(channelLeft, forKey: .channelLeft)
+        try c.encode(channelRight, forKey: .channelRight)
+        try c.encode(sampleRate, forKey: .sampleRate)
+        try c.encode(segmentMinutes, forKey: .segmentMinutes)
+        try c.encode(localRecordingDir, forKey: .localRecordingDir)
+        try c.encodeIfPresent(uploadDir, forKey: .uploadDir)
+        try c.encode(alignMode, forKey: .alignMode)
+        try c.encode(cameraDir, forKey: .cameraDir)
+        try c.encode(outputDir, forKey: .outputDir)
+        try c.encode(windowMinutes, forKey: .windowMinutes)
+        try c.encode(targetLUFS, forKey: .targetLUFS)
+        try c.encode(maxGainDB, forKey: .maxGainDB)
+        try c.encode(audioFormat, forKey: .audioFormat)
+        try c.encode(keepCameraAudio, forKey: .keepCameraAudio)
+        try c.encode(ngEnabled, forKey: .ngEnabled)
+        try c.encode(ngPhrases, forKey: .ngPhrases)
+        try c.encode(ngTailSeconds, forKey: .ngTailSeconds)
+        try c.encode(ngLocale, forKey: .ngLocale)
+        try c.encode(ngFolderName, forKey: .ngFolderName)
+        try c.encode(hotkey, forKey: .hotkey)
+        try c.encode(language, forKey: .language)
+        try c.encode(launchAtLogin, forKey: .launchAtLogin)
+        try c.encode(onboardingCompleted, forKey: .onboardingCompleted)
+    }
+
     /// 宽容解码：任何缺失字段都回退到默认值，保证升级后旧配置仍可读取。
     public init(from decoder: Decoder) throws {
         let d = CamSyncSettings()
