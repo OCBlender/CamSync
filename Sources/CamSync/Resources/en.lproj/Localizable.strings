@@ -1,0 +1,130 @@
+/* Menu Bar */
+"menu.start_recording" = "Start Recording";
+"menu.stop_recording" = "Stop Recording";
+"menu.align_now" = "Align Now";
+"menu.upload_pending" = "Upload Pending";
+"menu.open_output" = "Open Output Folder";
+"menu.open_recordings" = "Open Recordings Folder";
+"menu.open_camera" = "Open Camera Folder";
+"menu.settings" = "Settings…";
+"menu.check_updates" = "Check for Updates…";
+"menu.about" = "About CamSync";
+"menu.quit" = "Quit CamSync";
+
+/* Status */
+"status.idle" = "Idle — %@";
+"status.recording" = "Recording %@ (%@)";
+"status.aligning" = "Aligning %@";
+"status.uploading" = "Uploading recordings…";
+"status.done_align" = "Aligned: %d OK, %d NG, %d Failed";
+"status.no_device" = "No input device";
+"status.aligning_bar" = "Aligning %@";
+"status.clip_warning" = "CLIP";
+
+/* Notifications */
+"notif.recording_saved.title" = "Recording Saved";
+"notif.recording_saved.body" = "Saved %d WAV segment(s).";
+"notif.upload_done.title" = "Upload Complete";
+"notif.upload_done.body" = "Copied %d file(s) to upload folder.";
+"notif.upload_unmounted.title" = "Upload Volume Unmounted";
+"notif.upload_unmounted.body" = "Destination %@ is not available. Recordings remain safely in your local folder.";
+"notif.align_done.title" = "Alignment Complete";
+"notif.align_done.body" = "%d OK, %d NG, %d Failed";
+"notif.align_error.title" = "Alignment Failed";
+"notif.recording_error.title" = "Recording Error";
+
+/* Settings Tabs */
+"settings.title" = "CamSync Settings";
+"tab.recording" = "Recording";
+"tab.folders" = "Folders & Sync";
+"tab.processing" = "Processing";
+"tab.ng" = "NG Detection";
+"tab.general" = "General";
+
+/* Recording Tab */
+"rec.device" = "Input Device";
+"rec.refresh" = "Refresh";
+"rec.mono" = "Mono Recording";
+"rec.channel_left" = "Left Channel";
+"rec.channel_mono" = "Input Channel";
+"rec.channel_right" = "Right Channel";
+"rec.level_meters" = "Live Input Levels";
+"rec.sample_rate" = "Sample Rate";
+"rec.segment_minutes" = "Segment Length (min)";
+"rec.local_dir" = "Local Recordings Folder";
+"rec.choose" = "Choose…";
+"rec.clear" = "Clear";
+
+/* Folders Tab */
+"folders.camera_dir" = "Camera Footage Folder";
+"folders.output_dir" = "Output Folder";
+"folders.upload_dir" = "Upload Folder (Optional)";
+"folders.align_mode" = "After Stopping Recording";
+"folders.mode.local" = "Align Locally on Mac";
+"folders.mode.local.desc" = "Automatically align camera footage with recordings right on this Mac.";
+"folders.mode.nas" = "Upload Only (NAS / Docker)";
+"folders.mode.nas.desc" = "Copy recordings to Upload Folder so your NAS Docker worker handles alignment.";
+"folders.mode.manual" = "Manual Only";
+"folders.mode.manual.desc" = "Record locally only. Trigger alignment anytime from the menu bar.";
+
+/* Processing Tab */
+"proc.loudness_enable" = "Normalize Loudness (LUFS)";
+"proc.target_lufs" = "Target LUFS";
+"proc.max_gain" = "Max Auto Gain (dB)";
+"proc.audio_format" = "Output Audio Format";
+"proc.format.float32" = "32-bit Float (No Clipping)";
+"proc.format.pcm24" = "24-bit PCM";
+"proc.keep_cam_audio" = "Keep Camera Audio as Track 2";
+"proc.window_minutes" = "Time Matching Window (min)";
+
+/* NG Tab */
+"ng.enabled" = "Enable Voice NG Detection";
+"ng.phrases" = "Trigger Phrases";
+"ng.add_phrase" = "Add phrase…";
+"ng.add" = "Add";
+"ng.tail_seconds" = "Analyze Last (seconds)";
+"ng.locale" = "Speech Locale";
+"ng.folder_name" = "NG Subfolder Name";
+
+/* General Tab */
+"gen.hotkey" = "Record Toggle Hotkey";
+"gen.hotkey_placeholder" = "Click to record…";
+"gen.hotkey_press" = "Press shortcut…";
+"gen.launch_login" = "Launch CamSync at Login";
+"gen.language" = "Language";
+"gen.lang.system" = "System Default";
+"gen.lang.zh" = "简体中文";
+"gen.lang.en" = "English";
+"gen.auto_updates" = "Automatically Check for Updates";
+"gen.run_onboarding" = "Run Setup Wizard Again…";
+
+/* About */
+"about.subtitle" = "Automatic Camera & Audio Sync for macOS";
+"about.version" = "Version %@";
+"about.github" = "Open GitHub Repository";
+
+/* Onboarding */
+"onboarding.title" = "CamSync Setup";
+"onboarding.back" = "Back";
+"onboarding.next" = "Continue";
+"onboarding.finish" = "Start Using CamSync";
+"onboarding.welcome.title" = "Welcome to CamSync";
+"onboarding.welcome.body" = "CamSync records multi-channel studio audio in the background and automatically aligns it with your camera footage — with LUFS loudness normalization and voice NG detection.";
+"onboarding.perms.title" = "Permissions";
+"onboarding.perms.body" = "CamSync needs Microphone access to record from your audio interface, and Speech Recognition (optional) to detect NG phrases.";
+"onboarding.perms.mic" = "Microphone Access";
+"onboarding.perms.speech" = "Speech Recognition";
+"onboarding.perms.granted" = "Granted";
+"onboarding.perms.denied" = "Denied";
+"onboarding.perms.not_set" = "Not Requested";
+"onboarding.perms.request" = "Grant Access";
+"onboarding.device.title" = "Audio Device & Channels";
+"onboarding.device.body" = "Select your audio interface and the exact input channels to record. Speak or play audio to verify levels below.";
+"onboarding.folders.title" = "Folders";
+"onboarding.folders.body" = "Choose where recordings are saved and where your camera footage and aligned outputs live.";
+"onboarding.mode.title" = "Workflow Mode";
+"onboarding.mode.body" = "Decide what happens automatically after you stop a recording.";
+"onboarding.hotkey.title" = "Global Hotkey";
+"onboarding.hotkey.body" = "Start and stop recording from any app using a global keyboard shortcut.";
+"onboarding.done.title" = "You're All Set!";
+"onboarding.done.body" = "CamSync lives in your macOS menu bar. Click the microphone icon or press your hotkey anytime to start recording.";

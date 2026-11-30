@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  swift:
+    name: Swift Build & Test (macOS)
+    runs-on: macos-14
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Swift version
+        run: swift --version
+
+      - name: Build
+        run: swift build
+
+      - name: Run tests
+        run: swift test
+
+  docker-and-scripts:
+    name: Docker Python & Scripts Lint (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Syntax check Python files
+        run: python3 -m py_compile docker/camsync/align.py docker/camsync/watch.py
+
+      - name: Syntax check shell scripts
+        run: |
+          bash -n docker/entrypoint.sh
+          bash -n scripts/set_owner.sh
+          bash -n scripts/release_appcast.sh
+
+      - name: Validate YAML files
+        run: |
+          ruby -ryaml -e '
+            Dir.glob("{.github/**/*.yml,.github/**/*.yaml,docker/*.yaml}").each do |f|
+              YAML.safe_load(File.read(f))
+              puts "OK: #{f}"
+            end
+          '

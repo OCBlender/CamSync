@@ -1,0 +1,130 @@
+/* 菜单栏 */
+"menu.start_recording" = "开始录音";
+"menu.stop_recording" = "停止录音";
+"menu.align_now" = "立即对齐";
+"menu.upload_pending" = "上传待同步录音";
+"menu.open_output" = "打开成片目录";
+"menu.open_recordings" = "打开录音目录";
+"menu.open_camera" = "打开相机目录";
+"menu.settings" = "设置…";
+"menu.check_updates" = "检查更新…";
+"menu.about" = "关于 CamSync";
+"menu.quit" = "退出 CamSync";
+
+/* 状态 */
+"status.idle" = "空闲 — %@";
+"status.recording" = "录音中 %@ (%@)";
+"status.aligning" = "对齐中 %@";
+"status.uploading" = "正在上传录音…";
+"status.done_align" = "对齐完成：%d 成功，%d NG，%d 失败";
+"status.no_device" = "无输入设备";
+"status.aligning_bar" = "对齐中 %@";
+"status.clip_warning" = "过载";
+
+/* 通知 */
+"notif.recording_saved.title" = "录音已保存";
+"notif.recording_saved.body" = "已保存 %d 个 WAV 分段文件。";
+"notif.upload_done.title" = "上传完成";
+"notif.upload_done.body" = "已复制 %d 个录音文件到上传目录。";
+"notif.upload_unmounted.title" = "上传卷未挂载";
+"notif.upload_unmounted.body" = "目标路径 %@ 当前不可用，录音已安全保存在本地目录。";
+"notif.align_done.title" = "对齐完成";
+"notif.align_done.body" = "%d 成功，%d NG，%d 失败";
+"notif.align_error.title" = "对齐失败";
+"notif.recording_error.title" = "录音出错";
+
+/* 设置标签页 */
+"settings.title" = "CamSync 设置";
+"tab.recording" = "录音";
+"tab.folders" = "目录与同步";
+"tab.processing" = "音频处理";
+"tab.ng" = "NG 识别";
+"tab.general" = "通用";
+
+/* 录音页 */
+"rec.device" = "输入设备";
+"rec.refresh" = "刷新";
+"rec.mono" = "单声道录音";
+"rec.channel_left" = "左声道";
+"rec.channel_mono" = "输入通道";
+"rec.channel_right" = "右声道";
+"rec.level_meters" = "实时输入电平";
+"rec.sample_rate" = "采样率";
+"rec.segment_minutes" = "分段时长（分钟）";
+"rec.local_dir" = "本地录音目录";
+"rec.choose" = "选择…";
+"rec.clear" = "清除";
+
+/* 目录与同步页 */
+"folders.camera_dir" = "相机素材目录";
+"folders.output_dir" = "成片输出目录";
+"folders.upload_dir" = "上传目录（可选）";
+"folders.align_mode" = "停止录音后执行";
+"folders.mode.local" = "在 Mac 本地自动对齐";
+"folders.mode.local.desc" = "停止录音后直接在本机完成音画对齐、响度标准化和 NG 识别。";
+"folders.mode.nas" = "仅上传录音（NAS / Docker 对齐）";
+"folders.mode.nas.desc" = "将录音复制到上传目录，由 NAS 上的 Docker 服务自动对齐。";
+"folders.mode.manual" = "仅本地录音（手动对齐）";
+"folders.mode.manual.desc" = "不自动触发对齐，随时可在菜单栏点击「立即对齐」。";
+
+/* 音频处理页 */
+"proc.loudness_enable" = "响度标准化 (LUFS)";
+"proc.target_lufs" = "目标响度 (LUFS)";
+"proc.max_gain" = "最大自动增益 (dB)";
+"proc.audio_format" = "输出音频格式";
+"proc.format.float32" = "32-bit 浮点（不削波）";
+"proc.format.pcm24" = "24-bit PCM";
+"proc.keep_cam_audio" = "保留相机原声作为第 2 音轨";
+"proc.window_minutes" = "时间匹配窗口（分钟）";
+
+/* NG 识别页 */
+"ng.enabled" = "启用语音 NG 识别";
+"ng.phrases" = "触发短语";
+"ng.add_phrase" = "添加短语…";
+"ng.add" = "添加";
+"ng.tail_seconds" = "仅识别末尾（秒）";
+"ng.locale" = "识别语言";
+"ng.folder_name" = "NG 子文件夹名";
+
+/* 通用页 */
+"gen.hotkey" = "录音开关快捷键";
+"gen.hotkey_placeholder" = "点击录制…";
+"gen.hotkey_press" = "请按下快捷键…";
+"gen.launch_login" = "开机自动启动 CamSync";
+"gen.language" = "界面语言";
+"gen.lang.system" = "跟随系统";
+"gen.lang.zh" = "简体中文";
+"gen.lang.en" = "English";
+"gen.auto_updates" = "自动检查更新";
+"gen.run_onboarding" = "重新运行首次引导…";
+
+/* 关于 */
+"about.subtitle" = "macOS 相机录音自动对齐工具";
+"about.version" = "版本 %@";
+"about.github" = "打开 GitHub 仓库";
+
+/* 首次引导 */
+"onboarding.title" = "CamSync 初始设置";
+"onboarding.back" = "上一步";
+"onboarding.next" = "下一步";
+"onboarding.finish" = "开始使用 CamSync";
+"onboarding.welcome.title" = "欢迎使用 CamSync";
+"onboarding.welcome.body" = "CamSync 在后台录制多通道声卡音频，并在停止后自动与相机素材精准对齐，同时支持 LUFS 响度标准化和语音 NG 识别。";
+"onboarding.perms.title" = "系统权限";
+"onboarding.perms.body" = "CamSync 需要麦克风权限以录制声卡输入，语音识别权限（可选）用于自动识别片尾 NG 口播。";
+"onboarding.perms.mic" = "麦克风权限";
+"onboarding.perms.speech" = "语音识别权限";
+"onboarding.perms.granted" = "已授权";
+"onboarding.perms.denied" = "已拒绝";
+"onboarding.perms.not_set" = "未请求";
+"onboarding.perms.request" = "请求授权";
+"onboarding.device.title" = "录音设备与通道";
+"onboarding.device.body" = "选择你的声卡和需要录制的具体通道。说话或播放声音以确认下方电平表有信号。";
+"onboarding.folders.title" = "工作目录";
+"onboarding.folders.body" = "设置本地录音保存位置，以及相机素材和成片输出目录。";
+"onboarding.mode.title" = "对齐模式";
+"onboarding.mode.body" = "选择停止录音后的自动处理方式。";
+"onboarding.hotkey.title" = "全局快捷键";
+"onboarding.hotkey.body" = "在任意应用中通过快捷键一键开始或停止录音。";
+"onboarding.done.title" = "准备就绪！";
+"onboarding.done.body" = "CamSync 驻留在顶部菜单栏。点击麦克风图标或按下全局快捷键即可随时开始录音。";

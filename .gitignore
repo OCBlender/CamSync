@@ -1,0 +1,17 @@
+.DS_Store
+.build*/
+.swiftpm/
+build/
+dist/
+*.xcodeproj
+xcuserdata/
+DerivedData/
+.venv/
+__pycache__/
+*.pyc
+*.wav
+*.MP4
+*.MOV
+*.mp4
+*.mov
+sparkle_private_key*

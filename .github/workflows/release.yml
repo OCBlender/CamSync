@@ -1,0 +1,168 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v1.0.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build, Sign & Publish macOS Release
+    runs-on: macos-14
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Determine version
+        id: ver
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          VERSION="${TAG#v}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Build CamSync.app, ZIP and DMG
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+          SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
+        run: |
+          chmod +x scripts/build_app.sh
+          scripts/build_app.sh
+
+      - name: Locate release artifacts
+        id: artifacts
+        run: |
+          VERSION="${{ steps.ver.outputs.version }}"
+          ZIP_PATH="dist/CamSync-${VERSION}.zip"
+          DMG_PATH="dist/CamSync-${VERSION}.dmg"
+          [ -f "$ZIP_PATH" ] || ZIP_PATH="$(ls dist/*.zip | head -n 1)"
+          [ -f "$DMG_PATH" ] || DMG_PATH="$(ls dist/*.dmg | head -n 1)"
+          echo "zip=${ZIP_PATH}" >> "$GITHUB_OUTPUT"
+          echo "dmg=${DMG_PATH}" >> "$GITHUB_OUTPUT"
+          echo "dmg_sha256=$(shasum -a 256 "$DMG_PATH" | awk '{print $1}')" >> "$GITHUB_OUTPUT"
+          ls -lh "$ZIP_PATH" "$DMG_PATH"
+
+      - name: Sign ZIP with Sparkle EdDSA (if key configured)
+        id: sparkle
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+          ZIP_PATH: ${{ steps.artifacts.outputs.zip }}
+        run: |
+          if [ -z "$SPARKLE_PRIVATE_KEY" ]; then
+            echo "SPARKLE_PRIVATE_KEY not set; skipping EdDSA signing."
+            echo "signature=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          SIGN_BIN="$(find .build/artifacts -path '*/Sparkle/bin/sign_update' -type f 2>/dev/null | head -n 1)"
+          if [ -z "$SIGN_BIN" ]; then
+            echo "::warning::Sparkle sign_update binary not found under .build/artifacts"
+            echo "signature=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          SIG="$(printf '%s' "$SPARKLE_PRIVATE_KEY" | "$SIGN_BIN" --ed-key-file - -p "$ZIP_PATH")"
+          echo "signature=${SIG}" >> "$GITHUB_OUTPUT"
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.ver.outputs.tag }}
+          ZIP_PATH: ${{ steps.artifacts.outputs.zip }}
+          DMG_PATH: ${{ steps.artifacts.outputs.dmg }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ZIP_PATH" "$DMG_PATH" --clobber
+          else
+            gh release create "$TAG" "$ZIP_PATH" "$DMG_PATH" \
+              --title "CamSync ${TAG}" \
+              --generate-notes
+          fi
+
+      - name: Update Homebrew Cask (Casks/camsync.rb)
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+          DMG_SHA256: ${{ steps.artifacts.outputs.dmg_sha256 }}
+        run: |
+          python3 - <<'PY'
+          import os, re
+          from pathlib import Path
+
+          p = Path("Casks/camsync.rb")
+          text = p.read_text(encoding="utf-8")
+          ver = os.environ["VERSION"]
+          sha = os.environ["DMG_SHA256"]
+          text = re.sub(r'version\s+"[^"]+"', f'version "{ver}"', text, count=1)
+          text = re.sub(r'sha256\s+(?::no_check|"[^"]+")', f'sha256 "{sha}"', text, count=1)
+          p.write_text(text, encoding="utf-8")
+          PY
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin main
+          git checkout -B main origin/main
+          git checkout -- Casks/camsync.rb || true
+          python3 - <<'PY'
+          import os, re
+          from pathlib import Path
+
+          p = Path("Casks/camsync.rb")
+          text = p.read_text(encoding="utf-8")
+          ver = os.environ["VERSION"]
+          sha = os.environ["DMG_SHA256"]
+          text = re.sub(r'version\s+"[^"]+"', f'version "{ver}"', text, count=1)
+          text = re.sub(r'sha256\s+(?::no_check|"[^"]+")', f'sha256 "{sha}"', text, count=1)
+          p.write_text(text, encoding="utf-8")
+          PY
+          if ! git diff --quiet Casks/camsync.rb; then
+            git add Casks/camsync.rb
+            git commit -m "chore(cask): bump camsync to ${VERSION}"
+            git push origin main
+          fi
+
+      - name: Update Sparkle appcast.xml on gh-pages
+        env:
+          TAG: ${{ steps.ver.outputs.tag }}
+          VERSION: ${{ steps.ver.outputs.version }}
+          ZIP_PATH: ${{ steps.artifacts.outputs.zip }}
+          SIGNATURE: ${{ steps.sparkle.outputs.signature }}
+        run: |
+          WORKTREE="$(mktemp -d)"
+          if git ls-remote --exit-code --heads origin gh-pages >/dev/null 2>&1; then
+            git fetch origin gh-pages
+            git worktree add "$WORKTREE" origin/gh-pages
+            git -C "$WORKTREE" checkout -B gh-pages
+          else
+            git worktree add --orphan -b gh-pages "$WORKTREE"
+            find "$WORKTREE" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          fi
+
+          ZIP_NAME="$(basename "$ZIP_PATH")"
+          DOWNLOAD_URL="https://github.com/OCBlender/CamSync/releases/download/${TAG}/${ZIP_NAME}"
+          NOTES_URL="https://github.com/OCBlender/CamSync/releases/tag/${TAG}"
+
+          chmod +x scripts/release_appcast.sh
+          scripts/release_appcast.sh \
+            --version "$VERSION" \
+            --zip "$ZIP_PATH" \
+            --download-url "$DOWNLOAD_URL" \
+            --notes-url "$NOTES_URL" \
+            --signature "$SIGNATURE" \
+            --output "$WORKTREE/appcast.xml"
+
+          git -C "$WORKTREE" config user.name "github-actions[bot]"
+          git -C "$WORKTREE" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C "$WORKTREE" add appcast.xml
+          if ! git -C "$WORKTREE" diff --cached --quiet; then
+            git -C "$WORKTREE" commit -m "chore(appcast): publish ${TAG}"
+            git -C "$WORKTREE" push origin gh-pages
+          fi
+          git worktree remove --force "$WORKTREE"

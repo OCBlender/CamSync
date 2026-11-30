@@ -1,0 +1,451 @@
+import Cocoa
+import Combine
+import ServiceManagement
+import UserNotifications
+import AVFoundation
+import CamSyncCore
+
+@MainActor
+public final class AppState: ObservableObject {
+    @Published public var settings: CamSyncSettings {
+        didSet {
+            guard oldValue != settings else { return }
+            persistSettings()
+            if oldValue.language != settings.language {
+                L10n.configure(language: settings.language)
+                languageRevision &+= 1
+            }
+            if oldValue.hotkey != settings.hotkey {
+                registerHotkey()
+            }
+            if oldValue.inputDeviceUID != settings.inputDeviceUID
+                || oldValue.channelLeft != settings.channelLeft
+                || oldValue.channelRight != settings.channelRight
+                || oldValue.sampleRate != settings.sampleRate {
+                restartMonitorIfActive()
+            }
+        }
+    }
+
+    @Published public private(set) var inputDevices: [AudioDeviceInfo] = []
+    @Published public private(set) var isRecording: Bool = false
+    @Published public private(set) var recordingElapsed: TimeInterval = 0
+    @Published public private(set) var meterSnapshot: MeterSnapshot = .silent
+    @Published public private(set) var isClipping: Bool = false
+    @Published public private(set) var isUploading: Bool = false
+    @Published public private(set) var isAligning: Bool = false
+    @Published public private(set) var alignProgress: String = ""
+    @Published public private(set) var lastStatusMessage: String?
+    @Published public private(set) var languageRevision: Int = 0
+
+    public let deviceManager = AudioDeviceManager(startListening: true)
+    private let hotkeyManager = GlobalHotkeyManager()
+    private let alignmentBridge = AlignmentBridge()
+
+    private var activeRecorder: AudioRecorder?
+    private var monitorRecorder: AudioRecorder?
+    private var monitorRefCount: Int = 0
+    private var recordingStartDate: Date?
+    private var elapsedTimer: Timer?
+    private var clipHoldUntil: CFAbsoluteTime = 0
+    private var cancellables = Set<AnyCancellable>()
+
+    public var isBundledApp: Bool {
+        Bundle.main.bundleURL.pathExtension == "app" && Bundle.main.bundleIdentifier != nil
+    }
+
+    public init() {
+        let loaded = CamSyncSettings.load()
+        L10n.configure(language: loaded.language)
+        self.settings = loaded
+        self.inputDevices = deviceManager.inputDevices
+
+        deviceManager.$inputDevices
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] devices in
+                self?.inputDevices = devices
+            }
+            .store(in: &cancellables)
+
+        registerHotkey()
+        requestNotificationPermissionIfBundled()
+    }
+
+    // MARK: - Device Helpers
+
+    public var resolvedDevice: AudioDeviceInfo? {
+        AudioDeviceManager.resolveDevice(uid: settings.inputDeviceUID, fallbackName: settings.inputDeviceName)
+    }
+
+    public var deviceStatusSummary: String {
+        guard let dev = resolvedDevice else { return L10n.tr("status.no_device") }
+        if let r = settings.channelRight {
+            return "\(dev.name) (Ch \(settings.channelLeft)/\(r))"
+        } else {
+            return "\(dev.name) (Ch \(settings.channelLeft))"
+        }
+    }
+
+    // MARK: - Recording Control
+
+    public func toggleRecording() {
+        if isRecording {
+            stopRecording()
+        } else {
+            startRecording()
+        }
+    }
+
+    public func startRecording() {
+        guard !isRecording else { return }
+
+        // Check microphone authorization
+        let authStatus = AVCaptureDevice.authorizationStatus(for: .audio)
+        if authStatus == .notDetermined {
+            AVCaptureDevice.requestAccess(for: .audio) { [weak self] granted in
+                Task { @MainActor in
+                    if granted {
+                        self?.startRecordingInternal()
+                    } else {
+                        self?.postNotification(title: L10n.tr("notif.recording_error.title"), body: L10n.tr("onboarding.perms.denied"))
+                    }
+                }
+            }
+            return
+        } else if authStatus == .denied || authStatus == .restricted {
+            postNotification(title: L10n.tr("notif.recording_error.title"), body: L10n.tr("onboarding.perms.denied"))
+            return
+        }
+
+        startRecordingInternal()
+    }
+
+    private func startRecordingInternal() {
+        guard !isRecording else { return }
+        guard let dev = resolvedDevice else {
+            postNotification(title: L10n.tr("notif.recording_error.title"), body: L10n.tr("status.no_device"))
+            return
+        }
+
+        // Stop standalone level monitor while recording; recording engine drives meters directly.
+        stopMonitorEngine()
+
+        let outDir = URL(fileURLWithPath: (settings.localRecordingDir as NSString).expandingTildeInPath, isDirectory: true)
+        let config = AudioRecorderConfig(
+            deviceID: dev.id,
+            channelLeft: settings.channelLeft,
+            channelRight: settings.channelRight,
+            targetSampleRate: settings.sampleRate,
+            segmentSeconds: TimeInterval(max(1, settings.segmentMinutes) * 60),
+            outputDirectory: outDir
+        )
+
+        let recorder = AudioRecorder()
+        recorder.onMeterUpdate = { [weak self] snap in
+            Task { @MainActor in
+                self?.handleMeterSnapshot(snap)
+            }
+        }
+        recorder.onError = { [weak self] err in
+            Task { @MainActor in
+                self?.postNotification(title: L10n.tr("notif.recording_error.title"), body: err.localizedDescription)
+            }
+        }
+
+        do {
+            try recorder.start(config: config)
+            self.activeRecorder = recorder
+            self.isRecording = true
+            self.recordingStartDate = Date()
+            self.recordingElapsed = 0
+            self.lastStatusMessage = nil
+
+            elapsedTimer?.invalidate()
+            elapsedTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self, let start = self.recordingStartDate else { return }
+                    self.recordingElapsed = Date().timeIntervalSince(start)
+                }
+            }
+        } catch {
+            postNotification(title: L10n.tr("notif.recording_error.title"), body: error.localizedDescription)
+            if monitorRefCount > 0 { startMonitorEngine() }
+        }
+    }
+
+    @discardableResult
+    public func stopRecording(runPostWorkflow: Bool = true) -> [URL] {
+        guard isRecording, let recorder = activeRecorder else { return [] }
+
+        elapsedTimer?.invalidate()
+        elapsedTimer = nil
+        let segmentURLs = recorder.stop()
+        activeRecorder = nil
+        isRecording = false
+        recordingStartDate = nil
+        recordingElapsed = 0
+        isClipping = false
+        meterSnapshot = .silent
+
+        if monitorRefCount > 0 {
+            startMonitorEngine()
+        }
+
+        if runPostWorkflow && !segmentURLs.isEmpty {
+            Task {
+                await runPostStopWorkflow(newSegments: segmentURLs)
+            }
+        }
+        return segmentURLs
+    }
+
+    // MARK: - Live Level Monitor (for Settings & Onboarding)
+
+    public func beginLevelMonitoring() {
+        monitorRefCount += 1
+        if !isRecording && monitorRecorder == nil {
+            startMonitorEngine()
+        }
+    }
+
+    public func endLevelMonitoring() {
+        monitorRefCount = max(0, monitorRefCount - 1)
+        if monitorRefCount == 0 {
+            stopMonitorEngine()
+            if !isRecording {
+                meterSnapshot = .silent
+                isClipping = false
+            }
+        }
+    }
+
+    private func restartMonitorIfActive() {
+        guard !isRecording, monitorRefCount > 0 else { return }
+        stopMonitorEngine()
+        startMonitorEngine()
+    }
+
+    private func startMonitorEngine() {
+        guard monitorRecorder == nil, let dev = resolvedDevice else { return }
+        guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else { return }
+
+        let config = AudioRecorderConfig(
+            deviceID: dev.id,
+            channelLeft: settings.channelLeft,
+            channelRight: settings.channelRight,
+            targetSampleRate: settings.sampleRate,
+            segmentSeconds: 1800,
+            outputDirectory: nil
+        )
+        let mon = AudioRecorder()
+        mon.onMeterUpdate = { [weak self] snap in
+            Task { @MainActor in
+                self?.handleMeterSnapshot(snap)
+            }
+        }
+        do {
+            try mon.start(config: config)
+            self.monitorRecorder = mon
+        } catch {
+            // Silently ignore monitor start error (e.g. device busy or disconnected)
+        }
+    }
+
+    private func stopMonitorEngine() {
+        if let mon = monitorRecorder {
+            _ = mon.stop()
+            monitorRecorder = nil
+        }
+    }
+
+    private func handleMeterSnapshot(_ snap: MeterSnapshot) {
+        self.meterSnapshot = snap
+        let now = CFAbsoluteTimeGetCurrent()
+        if snap.clipped {
+            clipHoldUntil = now + 1.2
+            isClipping = true
+        } else if now >= clipHoldUntil {
+            isClipping = false
+        }
+    }
+
+    // MARK: - Post-Stop Workflow, Upload & Alignment
+
+    private func runPostStopWorkflow(newSegments: [URL]) async {
+        // 1. Copy new WAVs to uploadDir if configured
+        if let uploadDir = settings.uploadDir, !uploadDir.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            await performUpload(specificFiles: newSegments, uploadDir: uploadDir)
+        }
+
+        // 2. Per alignMode
+        switch settings.alignMode {
+        case .local:
+            await runAlignmentNow()
+        case .nas:
+            if settings.uploadDir == nil || settings.uploadDir?.isEmpty == true {
+                postNotification(
+                    title: L10n.tr("notif.recording_saved.title"),
+                    body: L10n.tr("notif.recording_saved.body", newSegments.count)
+                )
+            }
+        case .manual:
+            postNotification(
+                title: L10n.tr("notif.recording_saved.title"),
+                body: L10n.tr("notif.recording_saved.body", newSegments.count)
+            )
+        }
+    }
+
+    public func uploadPending() {
+        guard let uploadDir = settings.uploadDir, !uploadDir.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return
+        }
+        Task {
+            await performUpload(specificFiles: nil, uploadDir: uploadDir)
+        }
+    }
+
+    private func performUpload(specificFiles: [URL]?, uploadDir: String) async {
+        guard !isUploading else { return }
+        isUploading = true
+        defer { isUploading = false }
+
+        let result = await UploadManager.upload(
+            specificFiles: specificFiles,
+            localDir: settings.localRecordingDir,
+            uploadDir: uploadDir
+        )
+
+        if result.volumeUnmounted {
+            postNotification(
+                title: L10n.tr("notif.upload_unmounted.title"),
+                body: L10n.tr("notif.upload_unmounted.body", uploadDir)
+            )
+        } else if let err = result.errorMessage {
+            postNotification(title: L10n.tr("notif.upload_unmounted.title"), body: err)
+        } else if result.copiedCount > 0 {
+            postNotification(
+                title: L10n.tr("notif.upload_done.title"),
+                body: L10n.tr("notif.upload_done.body", result.copiedCount)
+            )
+        }
+    }
+
+    public func runAlignmentNow() async {
+        guard !isAligning else { return }
+        isAligning = true
+        alignProgress = ""
+        defer {
+            isAligning = false
+            alignProgress = ""
+        }
+
+        let currentSettings = self.settings
+        var audioDirs: [URL] = [
+            URL(fileURLWithPath: (currentSettings.localRecordingDir as NSString).expandingTildeInPath, isDirectory: true)
+        ]
+        if let up = currentSettings.uploadDir, !up.isEmpty, UploadManager.isDestinationAvailable(up) {
+            audioDirs.append(URL(fileURLWithPath: (up as NSString).expandingTildeInPath, isDirectory: true))
+        }
+
+        do {
+            let summary = try await alignmentBridge.run(settings: currentSettings, audioDirs: audioDirs) { [weak self] event in
+                Task { @MainActor in
+                    guard let self else { return }
+                    switch event {
+                    case .started(let total):
+                        self.alignProgress = total > 0 ? "0/\(total)" : ""
+                    case .clipStarted(let idx, let total, _):
+                        self.alignProgress = "\(idx)/\(total)"
+                    case .clipFinished(let idx, let total, _, _):
+                        self.alignProgress = "\(idx)/\(total)"
+                    case .finished(let ok, let ng, let failed):
+                        self.lastStatusMessage = L10n.tr("status.done_align", ok, ng, failed)
+                    case .log:
+                        break
+                    }
+                }
+            }
+            self.lastStatusMessage = L10n.tr("status.done_align", summary.ok, summary.ng, summary.failed)
+            postNotification(
+                title: L10n.tr("notif.align_done.title"),
+                body: L10n.tr("notif.align_done.body", summary.ok, summary.ng, summary.failed)
+            )
+        } catch {
+            self.lastStatusMessage = error.localizedDescription
+            postNotification(
+                title: L10n.tr("notif.align_error.title"),
+                body: error.localizedDescription
+            )
+        }
+    }
+
+    // MARK: - Launch at Login, Hotkey & Folders
+
+    public func setLaunchAtLogin(_ enabled: Bool) {
+        settings.launchAtLogin = enabled
+        guard isBundledApp else { return }
+        do {
+            if enabled {
+                try SMAppService.mainApp.register()
+            } else {
+                try SMAppService.mainApp.unregister()
+            }
+        } catch {
+            // Keep UI state synced with actual status if registration fails
+        }
+    }
+
+    private func registerHotkey() {
+        hotkeyManager.register(hotkey: settings.hotkey) { [weak self] in
+            Task { @MainActor in
+                self?.toggleRecording()
+            }
+        }
+    }
+
+    public func openFolder(_ path: String) {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let expanded = (trimmed as NSString).expandingTildeInPath
+        let url = URL(fileURLWithPath: expanded, isDirectory: true)
+        if !FileManager.default.fileExists(atPath: expanded) && !expanded.hasPrefix("/Volumes/") {
+            try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        }
+        NSWorkspace.shared.open(url)
+    }
+
+    private func persistSettings() {
+        try? settings.save()
+    }
+
+    // MARK: - Notifications
+
+    private func requestNotificationPermissionIfBundled() {
+        guard isBundledApp else { return }
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+    }
+
+    public func postNotification(title: String, body: String) {
+        guard isBundledApp else { return }
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+        let req = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(req)
+    }
+
+    // MARK: - Formatting
+
+    public static func formatDuration(_ seconds: TimeInterval) -> String {
+        let total = max(0, Int(seconds))
+        let h = total / 3600
+        let m = (total % 3600) / 60
+        let s = total % 60
+        if h > 0 {
+            return String(format: "%d:%02d:%02d", h, m, s)
+        }
+        return String(format: "%02d:%02d", m, s)
+    }
+}

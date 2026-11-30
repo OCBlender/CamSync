@@ -1,0 +1,56 @@
+services:
+  camsync:
+    image: ghcr.io/OCBlender/camsync:latest
+    container_name: camsync
+    restart: unless-stopped
+    mem_limit: 2g
+    # Note: Do NOT set `cpus:` on Synology DSM — older Synology kernels may
+    # reject cgroup CPU quota limits and fail to start the container.
+    environment:
+      PUID: "1000"
+      PGID: "1000"
+      TZ: Asia/Shanghai
+
+      # Paths inside the container
+      VIDEO_DIR: /data/camera
+      AUDIO_DIR: /data/audio
+      OUT_DIR: /data/output
+      CACHE_DIR: /cache
+      NG_FOLDER: _ng
+      # Optional filename glob filter, e.g. "C*.MP4"
+      CAMERA_GLOB: ""
+
+      # Watcher & matching behavior
+      POLL_SEC: "30"
+      STABLE_SEC: "15"
+      WINDOW_MIN: "120"
+
+      # Audio processing
+      TARGET_LUFS: "-16.0"       # Set to 0 to disable loudness normalization
+      MAX_GAIN_DB: "20.0"
+      OUTPUT_FORMAT: float32     # float32 (no clipping, DaVinci-friendly) or pcm24
+      KEEP_CAMERA_AUDIO: "1"     # 1 = keep camera audio as track 2, 0 = recorder only
+
+      # Spoken NG phrase detection (faster-whisper)
+      NG_ENABLE: "1"
+      NG_MODEL: base             # tiny / base / small
+      NG_TAIL_SEC: "6.0"
+      NG_LANGUAGE: zh            # zh / en / auto
+      NG_PHRASES: "这条作废,这条不要,这段作废,这段不要,这个作废,这个不要"
+      NG_THREADS: "2"
+
+      # Optional: HuggingFace mirror for regions with slow access to huggingface.co
+      # HF_ENDPOINT: https://hf-mirror.com
+    volumes:
+      # Option A: Separate mounts
+      - /path/to/camera:/data/camera
+      - /path/to/audio:/data/audio
+      - /path/to/synced:/data/output
+      - /path/to/camsync-cache:/cache
+
+      # Option B: Single shared folder (audio & output live inside the camera folder)
+      # - /volume1/camera:/data/camera
+      # - /volume1/docker/camsync/cache:/cache
+      # Then set:
+      #   AUDIO_DIR: /data/camera/_audio
+      #   OUT_DIR:   /data/camera/_synced

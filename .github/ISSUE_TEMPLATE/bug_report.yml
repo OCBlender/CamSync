@@ -1,0 +1,50 @@
+name: Bug Report
+description: Report a bug in CamSync (macOS app, CLI, or Docker worker)
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - macOS Menu Bar App
+        - Local Alignment Engine (Swift)
+        - CLI (camsync-cli)
+        - Docker / NAS Worker (Python)
+        - Homebrew / Installer
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Clear description of the bug.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. ...
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: |
+        - CamSync version:
+        - macOS / NAS OS version:
+        - Audio interface & channels:
+        - Camera model & video format:
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs / sync_report.csv excerpt
+      description: Paste relevant logs or CSV rows (redact personal paths if needed).
+      render: text
