@@ -227,7 +227,17 @@ public final class AppState: ObservableObject {
 
     private func startMonitorEngine() {
         guard monitorRecorder == nil, let dev = resolvedDevice else { return }
-        guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else { return }
+        let auth = AVCaptureDevice.authorizationStatus(for: .audio)
+        if auth == .notDetermined {
+            AVCaptureDevice.requestAccess(for: .audio) { [weak self] granted in
+                Task { @MainActor in
+                    guard let self, granted, self.monitorRefCount > 0, !self.isRecording else { return }
+                    self.startMonitorEngine()
+                }
+            }
+            return
+        }
+        guard auth == .authorized else { return }
 
         let config = AudioRecorderConfig(
             deviceID: dev.id,

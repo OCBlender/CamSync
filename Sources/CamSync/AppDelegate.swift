@@ -4,7 +4,7 @@ import Sparkle
 import CamSyncCore
 
 @MainActor
-public final class AppDelegate: NSObject, NSApplicationDelegate {
+public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var appState: AppState!
     private var menuBarController: MenuBarController!
     private var updaterController: SPUStandardUpdaterController?
@@ -45,6 +45,50 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         return .terminateNow
     }
 
+    public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if let win = settingsWindow ?? onboardingWindow ?? aboutWindow {
+            win.makeKeyAndOrderFront(nil)
+        } else {
+            showSettingsWindow()
+        }
+        return true
+    }
+
+    // MARK: - Dock Icon Visibility (show in Dock while any window is open, hide when closed)
+
+    private func showInDockAndActivate(_ window: NSWindow) {
+        if NSApp.activationPolicy() != .regular {
+            NSApp.setActivationPolicy(.regular)
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    private func updateDockPolicyAfterClose(closing: NSWindow) {
+        let others: [NSWindow?] = [settingsWindow, onboardingWindow, aboutWindow]
+        let anyOtherVisible = others.contains { win in
+            guard let win, win !== closing else { return false }
+            return win.isVisible
+        }
+        if !anyOtherVisible && NSApp.activationPolicy() != .accessory {
+            NSApp.setActivationPolicy(.accessory)
+        }
+    }
+
+    public func windowWillClose(_ notification: Notification) {
+        guard let closing = notification.object as? NSWindow else { return }
+        if closing === settingsWindow {
+            settingsWindow = nil
+        } else if closing === onboardingWindow {
+            onboardingWindow = nil
+        } else if closing === aboutWindow {
+            aboutWindow = nil
+        }
+        updateDockPolicyAfterClose(closing: closing)
+    }
+
+    // MARK: - Actions
+
     private func quitCleanly() {
         if appState.isRecording {
             _ = appState.stopRecording(runPostWorkflow: false)
@@ -61,8 +105,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     public func showSettingsWindow() {
         if let win = settingsWindow {
-            NSApp.activate(ignoringOtherApps: true)
-            win.makeKeyAndOrderFront(nil)
+            showInDockAndActivate(win)
             return
         }
 
@@ -81,22 +124,20 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         window.setContentSize(NSSize(width: 600, height: 470))
         window.center()
         window.isReleasedWhenClosed = false
+        window.delegate = self
         self.settingsWindow = window
 
-        NSApp.activate(ignoringOtherApps: true)
-        window.makeKeyAndOrderFront(nil)
+        showInDockAndActivate(window)
     }
 
     public func showOnboardingWindow() {
         if let win = onboardingWindow {
-            NSApp.activate(ignoringOtherApps: true)
-            win.makeKeyAndOrderFront(nil)
+            showInDockAndActivate(win)
             return
         }
 
         let rootView = OnboardingView(appState: appState) { [weak self] in
             self?.onboardingWindow?.close()
-            self?.onboardingWindow = nil
         }
         let hosting = NSHostingController(rootView: rootView)
         let window = NSWindow(contentViewController: hosting)
@@ -105,16 +146,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         window.setContentSize(NSSize(width: 580, height: 480))
         window.center()
         window.isReleasedWhenClosed = false
+        window.delegate = self
         self.onboardingWindow = window
 
-        NSApp.activate(ignoringOtherApps: true)
-        window.makeKeyAndOrderFront(nil)
+        showInDockAndActivate(window)
     }
 
     public func showAboutWindow() {
         if let win = aboutWindow {
-            NSApp.activate(ignoringOtherApps: true)
-            win.makeKeyAndOrderFront(nil)
+            showInDockAndActivate(win)
             return
         }
 
@@ -127,9 +167,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         window.setContentSize(NSSize(width: 340, height: 240))
         window.center()
         window.isReleasedWhenClosed = false
+        window.delegate = self
         self.aboutWindow = window
 
-        NSApp.activate(ignoringOtherApps: true)
-        window.makeKeyAndOrderFront(nil)
+        showInDockAndActivate(window)
     }
 }
