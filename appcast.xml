@@ -6,6 +6,15 @@
     <description>CamSync macOS release feed</description>
     <language>en</language>
     <item>
+      <title>Version 1.0.3</title>
+      <pubDate>Mon, 30 Nov 2026 08:39:06 GMT</pubDate>
+      <sparkle:version>1.0.3</sparkle:version>
+      <sparkle:shortVersionString>1.0.3</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <sparkle:releaseNotesLink>https://github.com/OCBlender/CamSync/releases/tag/v1.0.3</sparkle:releaseNotesLink>
+      <enclosure url="https://github.com/OCBlender/CamSync/releases/download/v1.0.3/CamSync-1.0.3.zip" length="3189571" type="application/octet-stream" sparkle:edSignature="zoCr9UzsFw5Qy/lrSyssKUduAprV50f4UDe6jRqGI+7aetIxwN3dj0ZTXotaUT9XxzMAeBNgalDzKLv4QHOUCQ==" />
+    </item>
+    <item>
       <title>Version 1.0.2</title>
       <pubDate>Mon, 30 Nov 2026 08:26:00 GMT</pubDate>
       <sparkle:version>1.0.2</sparkle:version>
