@@ -59,6 +59,7 @@
 "folders.camera_dir" = "相机素材目录";
 "folders.output_dir" = "成片输出目录";
 "folders.upload_dir" = "上传目录（可选）";
+"folders.upload_dir.hint" = "停录后自动把录音复制到这里（例如 NAS 的 _audio，用于触发 NAS 自动对齐）；仅用 Mac 本地对齐可留空。";
 "folders.align_mode" = "停止录音后执行";
 "folders.mode.local" = "在 Mac 本地自动对齐";
 "folders.mode.local.desc" = "停止录音后直接在本机完成音画对齐、响度标准化和 NG 识别。";

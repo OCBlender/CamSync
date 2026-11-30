@@ -347,9 +347,9 @@ public final class AudioRecorder: @unchecked Sendable {
                 self.ioTimer = timer
             }
 
-            // Start 20 Hz meter publisher timer (every 50 ms)
+            // Start ~30 Hz meter publisher timer (every 33 ms)
             let mTimer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .userInteractive))
-            mTimer.schedule(deadline: .now() + .milliseconds(50), repeating: .milliseconds(50))
+            mTimer.schedule(deadline: .now() + .milliseconds(33), repeating: .milliseconds(33))
             mTimer.setEventHandler { [weak self] in
                 self?.publishMeters()
             }

@@ -59,6 +59,7 @@
 "folders.camera_dir" = "Camera Footage Folder";
 "folders.output_dir" = "Output Folder";
 "folders.upload_dir" = "Upload Folder (Optional)";
+"folders.upload_dir.hint" = "Copies finished WAVs here after stopping (e.g. NAS _audio folder for NAS Docker sync). Leave empty for Mac-only sync.";
 "folders.align_mode" = "After Stopping Recording";
 "folders.mode.local" = "Align Locally on Mac";
 "folders.mode.local.desc" = "Automatically align camera footage with recordings right on this Mac.";

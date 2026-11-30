@@ -178,9 +178,8 @@ struct RecordingSettingsTab: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 LevelMeterView(
-                    snapshot: appState.meterSnapshot,
-                    channelLabels: channelLabels,
-                    isClipping: appState.isClipping
+                    model: appState.meterModel,
+                    channelLabels: channelLabels
                 )
             }
             .padding(.horizontal, 12)
@@ -201,11 +200,20 @@ struct RecordingSettingsTab: View {
                 Spacer()
 
                 Text(L10n.tr("rec.segment_minutes"))
-                Stepper(value: $appState.settings.segmentMinutes, in: 1...240) {
-                    Text("\(appState.settings.segmentMinutes)")
-                        .monospacedDigit()
-                        .frame(width: 34, alignment: .trailing)
-                }
+                TextField(
+                    "",
+                    value: Binding(
+                        get: { appState.settings.segmentMinutes },
+                        set: { appState.settings.segmentMinutes = min(240, max(1, $0)) }
+                    ),
+                    format: .number
+                )
+                .textFieldStyle(.roundedBorder)
+                .multilineTextAlignment(.trailing)
+                .monospacedDigit()
+                .frame(width: 56)
+                Stepper("", value: $appState.settings.segmentMinutes, in: 1...240)
+                    .labelsHidden()
             }
 
             FolderPickerRow(label: L10n.tr("rec.local_dir"), path: $appState.settings.localRecordingDir)
@@ -234,6 +242,10 @@ struct FoldersSettingsTab: View {
             FolderPickerRow(label: L10n.tr("folders.camera_dir"), path: $appState.settings.cameraDir)
             FolderPickerRow(label: L10n.tr("folders.output_dir"), path: $appState.settings.outputDir)
             FolderPickerRow(label: L10n.tr("folders.upload_dir"), path: uploadDirBinding, optionalClear: true)
+            Text(L10n.tr("folders.upload_dir.hint"))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.leading, 163)
 
             Divider()
 

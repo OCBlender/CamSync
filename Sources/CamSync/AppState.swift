@@ -5,6 +5,63 @@ import UserNotifications
 import AVFoundation
 import CamSyncCore
 
+/// Dedicated observable model for high-frequency (~30 Hz) level meter updates so
+/// only `LevelMeterView` re-renders instead of the entire Settings/Onboarding hierarchy.
+@MainActor
+public final class LevelMeterModel: ObservableObject {
+    @Published public private(set) var displayPeakDB: [Float] = [-96, -96]
+    @Published public private(set) var peakHoldDB: [Float] = [-96, -96]
+    @Published public private(set) var isClipping: Bool = false
+
+    private var peakHoldUntil: [CFAbsoluteTime] = [0, 0]
+
+    public func reset() {
+        displayPeakDB = [-96, -96]
+        peakHoldDB = [-96, -96]
+        peakHoldUntil = [0, 0]
+        isClipping = false
+    }
+
+    public func update(from snap: MeterSnapshot, clipping: Bool, now: CFAbsoluteTime) {
+        let count = max(1, snap.peakDB.count)
+        var nextDisplay = displayPeakDB
+        var nextHold = peakHoldDB
+        var nextUntil = peakHoldUntil
+        while nextDisplay.count < count { nextDisplay.append(-96) }
+        while nextHold.count < count { nextHold.append(-96) }
+        while nextUntil.count < count { nextUntil.append(0) }
+
+        for i in 0..<count {
+            let p = snap.peakDB[i]
+            // Fast attack, smooth decay (~2.2 dB per 33 ms tick ≈ 66 dB/s)
+            if p >= nextDisplay[i] {
+                nextDisplay[i] = p
+            } else {
+                nextDisplay[i] = max(p, nextDisplay[i] - 2.2)
+            }
+
+            // Peak-hold tick stays for 0.9 s then falls smoothly
+            if p >= nextHold[i] {
+                nextHold[i] = p
+                nextUntil[i] = now + 0.9
+            } else if now >= nextUntil[i] {
+                nextHold[i] = max(nextDisplay[i], nextHold[i] - 1.5)
+            }
+        }
+
+        if nextDisplay.count > count { nextDisplay.removeLast(nextDisplay.count - count) }
+        if nextHold.count > count { nextHold.removeLast(nextHold.count - count) }
+        if nextUntil.count > count { nextUntil.removeLast(nextUntil.count - count) }
+
+        displayPeakDB = nextDisplay
+        peakHoldDB = nextHold
+        peakHoldUntil = nextUntil
+        if isClipping != clipping {
+            isClipping = clipping
+        }
+    }
+}
+
 @MainActor
 public final class AppState: ObservableObject {
     @Published public var settings: CamSyncSettings {
@@ -30,13 +87,14 @@ public final class AppState: ObservableObject {
     @Published public private(set) var inputDevices: [AudioDeviceInfo] = []
     @Published public private(set) var isRecording: Bool = false
     @Published public private(set) var recordingElapsed: TimeInterval = 0
-    @Published public private(set) var meterSnapshot: MeterSnapshot = .silent
     @Published public private(set) var isClipping: Bool = false
     @Published public private(set) var isUploading: Bool = false
     @Published public private(set) var isAligning: Bool = false
     @Published public private(set) var alignProgress: String = ""
     @Published public private(set) var lastStatusMessage: String?
     @Published public private(set) var languageRevision: Int = 0
+
+    public let meterModel = LevelMeterModel()
 
     public let deviceManager = AudioDeviceManager(startListening: true)
     private let hotkeyManager = GlobalHotkeyManager()
@@ -184,8 +242,8 @@ public final class AppState: ObservableObject {
         isRecording = false
         recordingStartDate = nil
         recordingElapsed = 0
-        isClipping = false
-        meterSnapshot = .silent
+        if isClipping { isClipping = false }
+        meterModel.reset()
 
         if monitorRefCount > 0 {
             startMonitorEngine()
@@ -213,8 +271,8 @@ public final class AppState: ObservableObject {
         if monitorRefCount == 0 {
             stopMonitorEngine()
             if !isRecording {
-                meterSnapshot = .silent
-                isClipping = false
+                meterModel.reset()
+                if isClipping { isClipping = false }
             }
         }
     }
@@ -269,14 +327,20 @@ public final class AppState: ObservableObject {
     }
 
     private func handleMeterSnapshot(_ snap: MeterSnapshot) {
-        self.meterSnapshot = snap
         let now = CFAbsoluteTimeGetCurrent()
+        let nextClip: Bool
         if snap.clipped {
             clipHoldUntil = now + 1.2
-            isClipping = true
+            nextClip = true
         } else if now >= clipHoldUntil {
-            isClipping = false
+            nextClip = false
+        } else {
+            nextClip = isClipping
         }
+        if isClipping != nextClip {
+            isClipping = nextClip
+        }
+        meterModel.update(from: snap, clipping: nextClip, now: now)
     }
 
     // MARK: - Post-Stop Workflow, Upload & Alignment

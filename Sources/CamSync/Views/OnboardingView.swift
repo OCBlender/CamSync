@@ -279,9 +279,8 @@ struct OnboardingView: View {
             }
 
             LevelMeterView(
-                snapshot: appState.meterSnapshot,
-                channelLabels: labels,
-                isClipping: appState.isClipping
+                model: appState.meterModel,
+                channelLabels: labels
             )
 
             Spacer()
@@ -303,6 +302,10 @@ struct OnboardingView: View {
             FolderPickerRow(label: L10n.tr("folders.camera_dir"), path: $appState.settings.cameraDir)
             FolderPickerRow(label: L10n.tr("folders.output_dir"), path: $appState.settings.outputDir)
             FolderPickerRow(label: L10n.tr("folders.upload_dir"), path: uploadBinding, optionalClear: true)
+            Text(L10n.tr("folders.upload_dir.hint"))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.leading, 163)
 
             Spacer()
         }
