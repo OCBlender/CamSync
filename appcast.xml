@@ -1,0 +1,18 @@
+<?xml version='1.0' encoding='utf-8'?>
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+  <channel>
+    <title>CamSync Updates</title>
+    <link>https://github.com/OCBlender/CamSync</link>
+    <description>CamSync macOS release feed</description>
+    <language>en</language>
+    <item>
+      <title>Version 1.0.0</title>
+      <pubDate>Mon, 30 Nov 2026 06:09:01 GMT</pubDate>
+      <sparkle:version>1.0.0</sparkle:version>
+      <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <sparkle:releaseNotesLink>https://github.com/OCBlender/CamSync/releases/tag/v1.0.0</sparkle:releaseNotesLink>
+      <enclosure url="https://github.com/OCBlender/CamSync/releases/download/v1.0.0/CamSync-1.0.0.zip" length="3177255" type="application/octet-stream" sparkle:edSignature="jH/UmAgwrcH4Couzvn1W/+B3N+dYnHuFzloE95jq814tvMPYMI2ZOHY116/DxZ4ecsbtUTKgYcG35bypQXXgCQ==" />
+    </item>
+  </channel>
+</rss>
