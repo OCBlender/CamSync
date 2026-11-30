@@ -67,6 +67,8 @@ struct SettingsView: View {
         }
         .padding(16)
         .frame(width: 600, height: 470)
+        .onAppear { appState.beginLevelMonitoring() }
+        .onDisappear { appState.endLevelMonitoring() }
     }
 }
 
@@ -220,8 +222,6 @@ struct RecordingSettingsTab: View {
 
             Spacer()
         }
-        .onAppear { appState.beginLevelMonitoring() }
-        .onDisappear { appState.endLevelMonitoring() }
     }
 }
 

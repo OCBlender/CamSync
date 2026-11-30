@@ -102,6 +102,8 @@ public final class AppState: ObservableObject {
 
     private var activeRecorder: AudioRecorder?
     private var monitorRecorder: AudioRecorder?
+    private let monitorQueue = DispatchQueue(label: "io.github.camsync.monitor", qos: .userInitiated)
+    private var monitorGeneration: Int = 0
     private var monitorRefCount: Int = 0
     private var recordingStartDate: Date?
     private var elapsedTimer: Timer?
@@ -132,7 +134,19 @@ public final class AppState: ObservableObject {
     // MARK: - Device Helpers
 
     public var resolvedDevice: AudioDeviceInfo? {
-        AudioDeviceManager.resolveDevice(uid: settings.inputDeviceUID, fallbackName: settings.inputDeviceName)
+        if let uid = settings.inputDeviceUID, !uid.isEmpty,
+           let match = inputDevices.first(where: { $0.uid == uid }) {
+            return match
+        }
+        if let name = settings.inputDeviceName, !name.isEmpty,
+           let match = inputDevices.first(where: { $0.name == name }) {
+            return match
+        }
+        if let defaultID = AudioDeviceManager.defaultInputDeviceID(),
+           let match = inputDevices.first(where: { $0.id == defaultID }) {
+            return match
+        }
+        return inputDevices.first
     }
 
     public var deviceStatusSummary: String {
@@ -305,24 +319,46 @@ public final class AppState: ObservableObject {
             segmentSeconds: 1800,
             outputDirectory: nil
         )
+        monitorGeneration &+= 1
+        let gen = monitorGeneration
         let mon = AudioRecorder()
         mon.onMeterUpdate = { [weak self] snap in
             Task { @MainActor in
                 self?.handleMeterSnapshot(snap)
             }
         }
-        do {
-            try mon.start(config: config)
-            self.monitorRecorder = mon
-        } catch {
-            // Silently ignore monitor start error (e.g. device busy or disconnected)
+        self.monitorRecorder = mon
+        monitorQueue.async { [weak self] in
+            do {
+                try mon.start(config: config)
+            } catch {
+                Task { @MainActor in
+                    if self?.monitorGeneration == gen, self?.monitorRecorder === mon {
+                        self?.monitorRecorder = nil
+                    }
+                }
+                return
+            }
+            Task { @MainActor in
+                // If monitoring was stopped or restarted while AUHAL was initializing, tear down immediately off main thread.
+                guard let self else {
+                    mon.stop()
+                    return
+                }
+                if self.monitorGeneration != gen || self.monitorRefCount == 0 || self.isRecording {
+                    self.monitorQueue.async { _ = mon.stop() }
+                }
+            }
         }
     }
 
     private func stopMonitorEngine() {
+        monitorGeneration &+= 1
         if let mon = monitorRecorder {
-            _ = mon.stop()
             monitorRecorder = nil
+            monitorQueue.async {
+                _ = mon.stop()
+            }
         }
     }
 
