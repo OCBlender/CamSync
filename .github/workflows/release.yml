@@ -17,7 +17,7 @@ permissions:
 jobs:
   release:
     name: Build, Sign & Publish macOS Release
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -64,7 +64,7 @@ jobs:
             echo "signature=" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          SIGN_BIN="$(find .build/artifacts -path '*/Sparkle/bin/sign_update' -type f 2>/dev/null | head -n 1)"
+          SIGN_BIN="$(find .build* -path '*/Sparkle/bin/sign_update' -type f 2>/dev/null | head -n 1)"
           if [ -z "$SIGN_BIN" ]; then
             echo "::warning::Sparkle sign_update binary not found under .build/artifacts"
             echo "signature=" >> "$GITHUB_OUTPUT"
