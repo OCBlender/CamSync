@@ -1,6 +1,6 @@
 cask "camsync" do
-  version "1.0.2"
-  sha256 "8c08ed95f6f4b9bdead85ec5a47d3967deb76d07ccf1224048fcb199bc9d7784"
+  version "1.0.3"
+  sha256 "778d4526482f8c8f3265e6f245c1c08c3cfae6e99067b0104d6ffcdfbf0a4595"
 
   url "https://github.com/OCBlender/CamSync/releases/download/v#{version}/CamSync-#{version}.dmg"
   name "CamSync"
