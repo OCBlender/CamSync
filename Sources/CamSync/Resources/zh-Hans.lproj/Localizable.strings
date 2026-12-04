@@ -147,3 +147,9 @@
 "proc.window_minutes.hint" = "只在相机拍摄时间前后这么多分钟内找对应录音；退出时离所有视频都超过这个范围的录音段会被视为没用。相机时间和 Mac 对准时（例如 α7 V 差 1–2 秒）建议设 5–10 分钟，越小越不容易误配。";
 "status.device_lost" = "声卡已断开，已录的部分已保存；重新连接后会自动继续录音";
 "status.waiting_device" = "等待声卡「%@」连接，连上后自动开始录音";
+
+/* Updates */
+"menu.install_update" = "安装更新 %@…";
+"main.update_available" = "新版本 %@ 可用，点击更新";
+"update.available.title" = "CamSync 有新版本";
+"update.available.body" = "版本 %@ 已可用，点击这里安装。";

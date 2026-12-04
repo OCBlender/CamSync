@@ -1,10 +1,14 @@
 import Cocoa
 import SwiftUI
 import Sparkle
+import UserNotifications
 import CamSyncCore
 
 @MainActor
-public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
+    @preconcurrency SPUStandardUserDriverDelegate, UNUserNotificationCenterDelegate {
+    nonisolated static let updateNotificationID = "camsync.update-available"
+
     private var appState: AppState!
     private var menuBarController: MenuBarController!
     private var updaterController: SPUStandardUpdaterController?
@@ -24,8 +28,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         updaterController = SPUStandardUpdaterController(
             startingUpdater: isBundled && hasFeedURL,
             updaterDelegate: nil,
-            userDriverDelegate: nil
+            userDriverDelegate: self
         )
+        if isBundled { UNUserNotificationCenter.current().delegate = self }
 
         menuBarController = MenuBarController(
             appState: appState,
@@ -132,7 +137,68 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         NSApp.terminate(nil)
     }
 
-    private func checkForUpdates() {
+    // MARK: - Gentle update reminders
+    //
+    // CamSync mostly lives in the menu bar and is rarely the active app. For scheduled checks Sparkle
+    // otherwise defers the update alert until the app is next activated, so updates went unnoticed.
+    // Instead: show the alert right away when Sparkle proposes immediate focus, else post a
+    // notification plus a menu / main-window entry that brings the alert up when clicked.
+
+    public var supportsGentleScheduledUpdateReminders: Bool { true }
+
+    public func standardUserDriverShouldHandleShowingScheduledUpdate(_ update: SUAppcastItem, andInImmediateFocus immediateFocus: Bool) -> Bool {
+        immediateFocus
+    }
+
+    public func standardUserDriverWillHandleShowingUpdate(_ handleShowingUpdate: Bool, forUpdate update: SUAppcastItem, state: SPUUserUpdateState) {
+        guard !state.userInitiated else { return }
+        let version = update.displayVersionString
+        appState.availableUpdateVersion = version
+        guard !handleShowingUpdate else { return }
+        let content = UNMutableNotificationContent()
+        content.title = L10n.tr("update.available.title")
+        content.body = L10n.tr("update.available.body", version)
+        content.sound = .default
+        UNUserNotificationCenter.current().add(
+            UNNotificationRequest(identifier: Self.updateNotificationID, content: content, trigger: nil)
+        )
+    }
+
+    public func standardUserDriverDidReceiveUserAttention(forUpdate update: SUAppcastItem) {
+        clearUpdateReminder()
+    }
+
+    public func standardUserDriverWillFinishUpdateSession() {
+        clearUpdateReminder()
+    }
+
+    private func clearUpdateReminder() {
+        appState.availableUpdateVersion = nil
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [Self.updateNotificationID])
+    }
+
+    public nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        let isUpdate = response.notification.request.identifier == Self.updateNotificationID
+        DispatchQueue.main.async { [weak self] in
+            if isUpdate { self?.checkForUpdates() }
+            completionHandler()
+        }
+    }
+
+    /// Without this, notifications are silently dropped while a CamSync window is frontmost.
+    public nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        completionHandler([.banner, .sound])
+    }
+
+    func checkForUpdates() {
         if let updaterController {
             NSApp.activate(ignoringOtherApps: true)
             updaterController.checkForUpdates(nil)

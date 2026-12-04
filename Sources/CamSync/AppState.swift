@@ -95,6 +95,8 @@ public final class AppState: ObservableObject {
     @Published public private(set) var languageRevision: Int = 0
     @Published public private(set) var isShuttingDown: Bool = false
     @Published public private(set) var lastCleanupMessage: String?
+    /// Version string of an update Sparkle found in a background check that the user hasn't looked at yet.
+    @Published public var availableUpdateVersion: String?
 
     public let meterModel = LevelMeterModel()
 

@@ -63,7 +63,7 @@ struct MainWindowView: View {
     private func detail(for page: MainPage) -> some View {
         switch page {
         case .record:
-            RecordPanel(appState: appState)
+            RecordPanel(appState: appState, onInstallUpdate: { updater?.checkForUpdates() })
         case .recordingSettings:
             ScrollView { RecordingSettingsTab(appState: appState).padding(20) }
         case .folders:
@@ -82,6 +82,7 @@ struct MainWindowView: View {
 
 struct RecordPanel: View {
     @ObservedObject var appState: AppState
+    var onInstallUpdate: () -> Void = {}
 
     private var channelLabels: [String] {
         let dev = appState.resolvedDevice
@@ -108,6 +109,14 @@ struct RecordPanel: View {
             ScrollView {
                 VStack(spacing: 18) {
                     Spacer(minLength: 8)
+
+                    if let v = appState.availableUpdateVersion {
+                        Button(action: onInstallUpdate) {
+                            Label(L10n.tr("main.update_available", v), systemImage: "arrow.down.circle.fill")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                    }
 
                     RecordButton(isRecording: appState.isRecording, diameter: side) {
                         appState.toggleRecording()

@@ -68,6 +68,14 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
         }
         .store(in: &cancellables)
 
+        appState.$availableUpdateVersion
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.rebuildMenu()
+                self?.updateStatusButton()
+            }
+            .store(in: &cancellables)
+
         appState.$settings
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
@@ -208,7 +216,8 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
         settingsItem.target = self
         menu.addItem(settingsItem)
 
-        let updatesItem = NSMenuItem(title: L10n.tr("menu.check_updates"), action: #selector(handleCheckUpdates), keyEquivalent: "")
+        let updateTitle = appState.availableUpdateVersion.map { L10n.tr("menu.install_update", $0) } ?? L10n.tr("menu.check_updates")
+        let updatesItem = NSMenuItem(title: updateTitle, action: #selector(handleCheckUpdates), keyEquivalent: "")
         updatesItem.target = self
         menu.addItem(updatesItem)
 

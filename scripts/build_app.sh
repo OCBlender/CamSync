@@ -16,7 +16,24 @@ CONTENTS="$APP_BUNDLE/Contents"
 MACOS_DIR="$CONTENTS/MacOS"
 FRAMEWORKS_DIR="$CONTENTS/Frameworks"
 RESOURCES_DIR="$CONTENTS/Resources"
-CODESIGN_IDENTITY="${CODESIGN_IDENTITY:--}"
+# Code signing identity. macOS privacy permissions (microphone, network volumes, folders) are tied
+# to the app's designated requirement; an ad-hoc signature's requirement is its cdhash, so every
+# update looked like a brand-new app and silently lost those permissions. A stable certificate
+# (self-signed "CamSync Code Signing", or a Developer ID) keeps them across updates.
+SIGNING_CERT_NAME="${SIGNING_CERT_NAME:-CamSync Code Signing}"
+LOCAL_SIGNING_KEYCHAIN="$HOME/Library/Keychains/camsync-signing.keychain-db"
+LOCAL_SIGNING_PASS_FILE="$HOME/.config/camsync/signing-keychain-pass"
+if [[ -z "${CODESIGN_IDENTITY:-}" ]]; then
+    if [[ -f "$LOCAL_SIGNING_KEYCHAIN" && -f "$LOCAL_SIGNING_PASS_FILE" ]]; then
+        security unlock-keychain -p "$(cat "$LOCAL_SIGNING_PASS_FILE")" "$LOCAL_SIGNING_KEYCHAIN" || true
+    fi
+    if security find-identity -p codesigning 2>/dev/null | grep -q "\"${SIGNING_CERT_NAME}\""; then
+        CODESIGN_IDENTITY="$SIGNING_CERT_NAME"
+    else
+        echo "warning: signing identity '${SIGNING_CERT_NAME}' not found; using ad-hoc signature (permissions reset on every update)" >&2
+        CODESIGN_IDENTITY="-"
+    fi
+fi
 # EdDSA public key (not a secret) for verifying Sparkle updates; forks override it via the env var.
 SPARKLE_PUBLIC_KEY="${SPARKLE_PUBLIC_KEY:-pD68SsGq4GPHN3XG+p6Xv9EbRYoYf0yeCGeFoUxesMs=}"
 ENTITLEMENTS="$ROOT_DIR/scripts/CamSync.entitlements"
@@ -136,7 +153,9 @@ EOF
 # Codesign Sparkle nested components then the app bundle
 echo "==> Codesigning with identity: ${CODESIGN_IDENTITY}"
 SIGN_ARGS=(--force --sign "$CODESIGN_IDENTITY")
-if [[ "$CODESIGN_IDENTITY" != "-" ]]; then
+# Hardened runtime + secure timestamp need an Apple-issued certificate (library validation would
+# reject the embedded Sparkle.framework under a self-signed one).
+if [[ "$CODESIGN_IDENTITY" == Developer\ ID* ]]; then
     SIGN_ARGS+=(--options runtime --timestamp)
 fi
 

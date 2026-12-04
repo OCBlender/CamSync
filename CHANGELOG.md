@@ -5,6 +5,13 @@ All notable changes to CamSync will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.2] - 2026-12-05
+
+### Fixed
+- Microphone / network-volume / folder permissions no longer reset after every update: releases are signed with a stable "CamSync Code Signing" certificate instead of an ad-hoc signature (whose identity changed with every build). Updating to 1.1.2 asks for permissions one last time.
+- Update alerts no longer stay hidden: Sparkle deferred background-check alerts until CamSync was next activated, which a menu-bar app rarely is. CamSync now posts a notification and shows an "Install Update" entry in the menu and main window.
+- Notifications are shown while a CamSync window is in front.
+
 ## [1.1.1] - 2026-12-05
 
 ### Fixed
