@@ -112,6 +112,15 @@ struct RecordingSettingsTab: View {
                 }
             }
 
+            HStack(alignment: .top) {
+                Text("")
+                    .frame(width: 140, alignment: .trailing)
+                Text(L10n.tr("rec.device.lock_hint"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             HStack {
                 Text("")
                     .frame(width: 140, alignment: .trailing)

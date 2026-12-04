@@ -12,6 +12,11 @@ public struct AudioDeviceInfo: Identifiable, Equatable, Hashable, Sendable {
     /// 1-based channel i corresponds to channelNames[i - 1].
     public let channelNames: [String]
     public let sampleRate: Double
+    /// CoreAudio transport type (`kAudioDeviceTransportType*`).
+    public let transportType: UInt32
+
+    /// Software-only device (e.g. a streaming app's virtual microphone). Never picked automatically.
+    public var isVirtual: Bool { transportType == kAudioDeviceTransportTypeVirtual }
 
     public init(
         id: AudioDeviceID,
@@ -20,7 +25,8 @@ public struct AudioDeviceInfo: Identifiable, Equatable, Hashable, Sendable {
         manufacturer: String,
         inputChannels: Int,
         channelNames: [String],
-        sampleRate: Double
+        sampleRate: Double,
+        transportType: UInt32 = 0
     ) {
         self.id = id
         self.uid = uid
@@ -29,6 +35,7 @@ public struct AudioDeviceInfo: Identifiable, Equatable, Hashable, Sendable {
         self.inputChannels = inputChannels
         self.channelNames = channelNames
         self.sampleRate = sampleRate
+        self.transportType = transportType
     }
 
     /// Returns display name for a 1-based channel index.
@@ -155,7 +162,8 @@ public final class AudioDeviceManager: ObservableObject, @unchecked Sendable {
                 manufacturer: manufacturer,
                 inputChannels: inputChannels,
                 channelNames: channelNames,
-                sampleRate: sampleRate
+                sampleRate: sampleRate,
+                transportType: uint32Property(deviceID, selector: kAudioDevicePropertyTransportType) ?? 0
             ))
         }
 
@@ -193,6 +201,18 @@ public final class AudioDeviceManager: ObservableObject, @unchecked Sendable {
     }
 
     // MARK: - Private CoreAudio Helpers
+
+    private static func uint32Property(_ deviceID: AudioDeviceID, selector: AudioObjectPropertySelector) -> UInt32? {
+        var address = AudioObjectPropertyAddress(
+            mSelector: selector,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var value: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        guard AudioObjectGetPropertyData(deviceID, &address, 0, nil, &size, &value) == noErr else { return nil }
+        return value
+    }
 
     private static func inputChannelCount(for deviceID: AudioDeviceID) -> Int {
         var address = AudioObjectPropertyAddress(

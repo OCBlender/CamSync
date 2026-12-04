@@ -153,3 +153,8 @@
 "main.update_available" = "Version %@ is available — click to update";
 "update.available.title" = "CamSync update available";
 "update.available.body" = "Version %@ is ready. Click to install.";
+
+/* Device lock */
+"rec.device.lock_hint" = "Recording always uses this device and never follows the system default input, so apps like PICO streaming can't redirect it. Recording pauses while it's disconnected and resumes when it's back.";
+"status.device_disconnected" = "%@ (disconnected)";
+"status.device_channels_missing" = "“%1$@” has only %2$d input channels but channel %3$d is selected; recording not started";

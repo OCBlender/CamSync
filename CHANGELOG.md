@@ -5,6 +5,11 @@ All notable changes to CamSync will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.3] - 2026-12-05
+
+### Fixed
+- **Input device lock**: recording no longer follows the system default input. If no device had been picked explicitly, CamSync used the default input, so when PICO streaming switched it to "PICO Virtual Microphone" the headset mic was recorded instead of the audio interface. The device is now locked (auto-locked to the current real interface on first launch); virtual devices are never picked automatically, recording waits while the locked device is disconnected, and it refuses to start on a device that lacks the selected channels.
+
 ## [1.1.2] - 2026-12-05
 
 ### Fixed

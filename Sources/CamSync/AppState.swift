@@ -128,6 +128,7 @@ public final class AppState: ObservableObject {
         L10n.configure(language: loaded.language)
         self.settings = loaded
         self.inputDevices = deviceManager.inputDevices
+        lockDeviceIfNeeded()
 
         deviceManager.$inputDevices
             .receive(on: DispatchQueue.main)
@@ -143,24 +144,51 @@ public final class AppState: ObservableObject {
 
     // MARK: - Device Helpers
 
+    /// Highest input channel the settings record from.
+    private var requiredChannels: Int { max(settings.channelLeft, settings.channelRight ?? 0) }
+
+    /// The device recording uses. Once an input device is chosen it is *locked*: only that device
+    /// (by UID, or by name if it was re-plugged into another port) is ever used. The system default
+    /// input is never followed — streaming apps such as PICO switch it to their virtual microphone,
+    /// which silently replaced the audio interface before.
     public var resolvedDevice: AudioDeviceInfo? {
-        if let uid = settings.inputDeviceUID, !uid.isEmpty,
-           let match = inputDevices.first(where: { $0.uid == uid }) {
-            return match
+        if let uid = settings.inputDeviceUID, !uid.isEmpty {
+            if let match = inputDevices.first(where: { $0.uid == uid }) { return match }
+            if let name = settings.inputDeviceName, !name.isEmpty {
+                return inputDevices.first(where: { $0.name == name && !$0.isVirtual })
+            }
+            return nil
         }
-        if let name = settings.inputDeviceName, !name.isEmpty,
-           let match = inputDevices.first(where: { $0.name == name }) {
-            return match
-        }
+        return autoPickDevice()
+    }
+
+    /// No device chosen yet: the system default input if it's real hardware with enough channels,
+    /// else the first such device. Virtual devices are never picked.
+    private func autoPickDevice() -> AudioDeviceInfo? {
+        let candidates = inputDevices.filter { !$0.isVirtual && $0.inputChannels >= requiredChannels }
         if let defaultID = AudioDeviceManager.defaultInputDeviceID(),
-           let match = inputDevices.first(where: { $0.id == defaultID }) {
-            return match
+           let def = candidates.first(where: { $0.id == defaultID }) {
+            return def
         }
-        return inputDevices.first
+        return candidates.first
+    }
+
+    /// Persists the auto-picked device so later default-input changes can't redirect recording.
+    private func lockDeviceIfNeeded() {
+        guard settings.onboardingCompleted, settings.inputDeviceUID?.isEmpty ?? true,
+              let dev = autoPickDevice() else { return }
+        settings.inputDeviceUID = dev.uid
+        settings.inputDeviceName = dev.name
+        persistSettings() // didSet doesn't fire when this runs from init
     }
 
     public var deviceStatusSummary: String {
-        guard let dev = resolvedDevice else { return L10n.tr("status.no_device") }
+        guard let dev = resolvedDevice else {
+            if let name = settings.inputDeviceName ?? settings.inputDeviceUID, !name.isEmpty {
+                return L10n.tr("status.device_disconnected", name)
+            }
+            return L10n.tr("status.no_device")
+        }
         if let r = settings.channelRight {
             return "\(dev.name) (Ch \(settings.channelLeft)/\(r))"
         } else {
@@ -183,18 +211,12 @@ public final class AppState: ObservableObject {
 
     /// The input device chosen in settings is connected (or "system default" is used and any input exists).
     private var configuredDevicePresent: Bool {
-        if let uid = settings.inputDeviceUID, !uid.isEmpty {
-            if inputDevices.contains(where: { $0.uid == uid }) { return true }
-            if let name = settings.inputDeviceName, !name.isEmpty {
-                return inputDevices.contains(where: { $0.name == name })
-            }
-            return false
-        }
-        return !inputDevices.isEmpty
+        resolvedDevice != nil
     }
 
     /// Audio interface plugged / unplugged.
     private func handleDeviceListChanged() {
+        lockDeviceIfNeeded()
         if isRecording, let uid = activeDeviceUID, !inputDevices.contains(where: { $0.uid == uid }) {
             // Interface unplugged: finalize and upload what was recorded, resume when it's back.
             stopRecording()
@@ -241,8 +263,18 @@ public final class AppState: ObservableObject {
 
     private func startRecordingInternal() {
         guard !isRecording else { return }
+        lockDeviceIfNeeded()
         guard let dev = resolvedDevice else {
-            postNotification(title: L10n.tr("notif.recording_error.title"), body: L10n.tr("status.no_device"))
+            let msg = settings.inputDeviceName.map { L10n.tr("status.waiting_device", $0) } ?? L10n.tr("status.no_device")
+            lastStatusMessage = msg
+            postNotification(title: L10n.tr("notif.recording_error.title"), body: msg)
+            return
+        }
+        guard dev.inputChannels >= requiredChannels else {
+            // Recording silence from non-existent channels would look fine until the footage is checked.
+            let msg = L10n.tr("status.device_channels_missing", dev.name, dev.inputChannels, requiredChannels)
+            lastStatusMessage = msg
+            postNotification(title: L10n.tr("notif.recording_error.title"), body: msg)
             return
         }
 
