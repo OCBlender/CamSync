@@ -111,6 +111,9 @@ public final class AppState: ObservableObject {
     private var elapsedTimer: Timer?
     private var clipHoldUntil: CFAbsoluteTime = 0
     private var uploadRequestedWhileBusy = false
+    /// Set when the user stops recording by hand; always-on won't auto-restart until they start again.
+    private var userStoppedManually = false
+    private var activeDeviceUID: String?
     private var alignRequestedWhileBusy = false
     private var cancellables = Set<AnyCancellable>()
 
@@ -128,6 +131,7 @@ public final class AppState: ObservableObject {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] devices in
                 self?.inputDevices = devices
+                self?.handleDeviceListChanged()
             }
             .store(in: &cancellables)
 
@@ -164,12 +168,49 @@ public final class AppState: ObservableObject {
 
     // MARK: - Recording Control
 
+    /// User-initiated start/stop (window button, menu, hotkey).
     public func toggleRecording() {
         if isRecording {
+            userStoppedManually = true
             stopRecording()
         } else {
+            userStoppedManually = false
             startRecording()
         }
+    }
+
+    /// The input device chosen in settings is connected (or "system default" is used and any input exists).
+    private var configuredDevicePresent: Bool {
+        if let uid = settings.inputDeviceUID, !uid.isEmpty {
+            if inputDevices.contains(where: { $0.uid == uid }) { return true }
+            if let name = settings.inputDeviceName, !name.isEmpty {
+                return inputDevices.contains(where: { $0.name == name })
+            }
+            return false
+        }
+        return !inputDevices.isEmpty
+    }
+
+    /// Audio interface plugged / unplugged.
+    private func handleDeviceListChanged() {
+        if isRecording, let uid = activeDeviceUID, !inputDevices.contains(where: { $0.uid == uid }) {
+            // Interface unplugged: finalize and upload what was recorded, resume when it's back.
+            stopRecording()
+            lastStatusMessage = L10n.tr("status.device_lost")
+            return
+        }
+        autoStartIfNeeded()
+    }
+
+    /// Always-on: start recording whenever the configured interface is available, unless the user stopped it.
+    private func autoStartIfNeeded() {
+        guard settings.alwaysRecord, settings.onboardingCompleted, !isRecording, !userStoppedManually, !isShuttingDown else { return }
+        guard configuredDevicePresent else {
+            // Never fall back to another input (wrong mic, invalid channels) when always-on starts by itself.
+            lastStatusMessage = L10n.tr("status.waiting_device", settings.inputDeviceName ?? settings.inputDeviceUID ?? "")
+            return
+        }
+        startRecording()
     }
 
     public func startRecording() {
@@ -236,6 +277,7 @@ public final class AppState: ObservableObject {
         do {
             try recorder.start(config: config)
             self.activeRecorder = recorder
+            self.activeDeviceUID = dev.uid
             self.isRecording = true
             self.recordingStartDate = Date()
             self.recordingElapsed = 0
@@ -262,6 +304,7 @@ public final class AppState: ObservableObject {
         elapsedTimer = nil
         let segmentURLs = recorder.stop()
         activeRecorder = nil
+        activeDeviceUID = nil
         isRecording = false
         recordingStartDate = nil
         recordingElapsed = 0
@@ -571,7 +614,7 @@ public final class AppState: ObservableObject {
     /// segments from a previous run that ended without a clean quit (crash, force quit, power loss).
     public func startAlwaysOnIfEnabled() {
         guard settings.alwaysRecord, settings.onboardingCompleted else { return }
-        if !isRecording { startRecording() }
+        autoStartIfNeeded()
         Task {
             if let uploadDir = configuredUploadDir {
                 await performUpload(specificFiles: nil, uploadDir: uploadDir, quiet: true)

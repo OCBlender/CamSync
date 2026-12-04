@@ -145,3 +145,5 @@
 "cleanup.skipped_unmounted" = "Upload folder not mounted; cleanup skipped";
 "cleanup.skipped_camera" = "Camera folder unavailable; cleanup skipped";
 "proc.window_minutes.hint" = "Recordings are only searched within this many minutes of the camera timestamp; on quit, segments farther than this from every clip count as unused. If the camera clock matches the Mac (within seconds), 5–10 min avoids false matches.";
+"status.device_lost" = "Audio interface disconnected; the recording so far was saved. Recording resumes when it's reconnected.";
+"status.waiting_device" = "Waiting for “%@” — recording starts automatically when it's connected";

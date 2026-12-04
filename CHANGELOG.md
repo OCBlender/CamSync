@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - **Always-on recording** (on by default): recording starts when CamSync opens; segments default to 5 minutes and are uploaded / aligned as soon as each one finishes. On quit, segments that overlap no camera clip (± time window) are cleaned up — local copies only after an identical copy exists in the upload folder, upload-folder copies after a configurable retention (default 7 days). Nothing is deleted when the camera folder is unreadable or the NAS is unmounted. Leftovers from a crash are handled on next launch.
+- Always-on waits for the configured audio interface instead of falling back to another input; if the interface is unplugged mid-recording the take is finalized and uploaded, and recording resumes automatically when it's reconnected (unless you stopped it by hand).
 - **Main window**: resizable window with a big start/stop button, live meters, Sync Now (closes the current segment immediately), folder shortcuts, and all settings merged into a sidebar.
 
 ### Changed
@@ -17,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Clips that run past the end of a recording that is still being written are postponed instead of being muxed with a silent tail.
 - Docker: per-WAV envelope cache (an all-day session no longer re-decodes every file when a new segment arrives); new `LIVE_GRACE_SEC` and `CACHE_MAX_AGE_DAYS` settings.
 - Time window can be set from 1 to 720 minutes.
+- Exports keep the Sony shooting metadata box (`meta` / `nrtm`: NonRealTimeMeta XML with gamma & colour space, lens, embedded LUT) that AVFoundation / ffmpeg dropped, so players auto-apply LUTs again. New `camsync-cli sony-meta` and `align.py --backfill-sony-meta` add it to existing exports.
 
 ### Fixed
 - Uploads to SMB/NAS shares failed with "no permission" because extended attributes were copied (1.0.5).

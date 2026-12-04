@@ -49,15 +49,29 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let appState else { return .terminateNow }
         if terminationInProgress { return .terminateLater }
+
+        // A modal alert (e.g. Sparkle) started from a main-queue block starves every other main-queue
+        // job, so async finishing work could never run. Save the recording synchronously and quit;
+        // the next launch uploads leftovers and runs the cleanup.
+        if NSApp.modalWindow != nil {
+            if appState.isRecording { _ = appState.stopRecording(runPostWorkflow: false) }
+            return .terminateNow
+        }
+
         terminationInProgress = true
-        Task { @MainActor in
-            await withTaskGroup(of: Void.self) { group in
-                group.addTask { @MainActor in await appState.prepareForQuit() }
-                group.addTask { try? await Task.sleep(nanoseconds: 90 * 1_000_000_000) }
-                await group.next()
-                group.cancelAll()
-            }
+        var replied = false
+        let finish = {
+            guard !replied else { return }
+            replied = true
             NSApp.reply(toApplicationShouldTerminate: true)
+        }
+        Task { @MainActor in
+            await appState.prepareForQuit()
+            finish()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 90) {
+            if appState.isRecording { _ = appState.stopRecording(runPostWorkflow: false) }
+            finish()
         }
         return .terminateLater
     }

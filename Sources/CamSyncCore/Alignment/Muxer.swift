@@ -404,6 +404,9 @@ public enum Muxer {
             throw MuxError.writerFailed(msg)
         }
 
+        // Keep the camera's shooting metadata (S-Log / colour space / embedded LUT) for players & NLEs.
+        _ = try? SonyMetadata.appendNRTMeta(from: clip.url, to: partialURL)
+
         // Atomic move to final destination
         if fm.fileExists(atPath: outputURL.path) {
             try fm.removeItem(at: outputURL)

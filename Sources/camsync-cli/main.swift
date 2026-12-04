@@ -17,6 +17,8 @@ struct CamSyncCLI {
             await runLoudness(Array(args.dropFirst()))
         case "probe":
             await runProbe(Array(args.dropFirst()))
+        case "sony-meta":
+            runSonyMetaBackfill(Array(args.dropFirst()))
         case "-h", "--help", "help":
             printUsage()
             exit(0)
@@ -27,6 +29,33 @@ struct CamSyncCLI {
         }
     }
 
+    static func runSonyMetaBackfill(_ args: [String]) {
+        var camera: String?
+        var out: String?
+        var ng = "_ng"
+        var i = 0
+        while i < args.count {
+            let next = i + 1 < args.count ? args[i + 1] : nil
+            switch args[i] {
+            case "--camera-dir": camera = next; i += 1
+            case "--out-dir": out = next; i += 1
+            case "--ng-folder": if let next { ng = next }; i += 1
+            default: break
+            }
+            i += 1
+        }
+        guard let camera, let out else {
+            fputs("sony-meta requires --camera-dir and --out-dir\n", stderr)
+            exit(1)
+        }
+        let r = SonyMetadata.backfill(
+            cameraDir: URL(fileURLWithPath: camera),
+            outputDir: URL(fileURLWithPath: out),
+            ngFolderName: ng
+        )
+        print("Sony metadata: added \(r.added), already present / no metadata \(r.skipped), source missing \(r.missing)")
+    }
+
     static func printUsage() {
         let usage = """
         camsync-cli — CamSync audio-video alignment CLI
@@ -35,6 +64,8 @@ struct CamSyncCLI {
           camsync-cli align [options]
           camsync-cli loudness <file>
           camsync-cli probe <file>
+          camsync-cli sony-meta --camera-dir <dir> --out-dir <dir>
+                                 Add Sony shooting metadata (S-Log / LUT info) to existing exports
 
         ALIGN OPTIONS:
           --camera-dir <dir>     Camera clip directory

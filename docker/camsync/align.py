@@ -610,6 +610,103 @@ def render_audio(sess, A, b, n_out, out_wav, chunk=2 * SR, xf=240):
             w.writeframes(i.view(np.uint8).reshape(-1, 4)[:, :3].tobytes())
 
 
+# ---------------------------------------------------------------- Sony non-real-time metadata
+# Sony cameras append a top-level ISO 'meta' box (handler 'nrtm') to each clip. It holds the
+# NonRealTimeMeta XML (CaptureGammaEquation = s-log3-cine, colour primaries, lens, related LUT)
+# plus the embedded "Look Control" LUT. Players / NLEs use it to auto-apply LUTs, and ffmpeg
+# drops it when re-muxing. Its items are idat-relative, so the box can be copied verbatim to the
+# end of the output file without touching any offsets.
+NRTM_MAX_BYTES = 64 * 1024 * 1024
+
+
+def _top_level_boxes(f, file_size):
+    pos = 0
+    while pos + 8 <= file_size:
+        f.seek(pos)
+        hdr = f.read(16)
+        if len(hdr) < 8:
+            return
+        size, typ = struct.unpack(">I4s", hdr[:8])
+        hl = 8
+        if size == 1:
+            if len(hdr) < 16:
+                return
+            size = struct.unpack(">Q", hdr[8:16])[0]
+            hl = 16
+        elif size == 0:
+            size = file_size - pos
+        if size < hl:
+            return
+        yield pos, size, hl, typ
+        pos += size
+
+
+def _find_nrtm_meta(f, file_size):
+    for pos, size, hl, typ in _top_level_boxes(f, file_size):
+        if typ != b"meta" or size > NRTM_MAX_BYTES:
+            continue
+        f.seek(pos + hl)
+        head = f.read(min(size - hl, 64))
+        i = head.find(b"hdlr")
+        if i >= 0 and head[i + 12 : i + 16] == b"nrtm":
+            return pos, size
+    return None
+
+
+def read_sony_nrt_meta(path):
+    """Raw bytes of the clip's Sony 'nrtm' meta box, or None."""
+    try:
+        with open(path, "rb") as f:
+            hit = _find_nrtm_meta(f, os.path.getsize(path))
+            if hit:
+                f.seek(hit[0])
+                return f.read(hit[1])
+    except OSError:
+        pass
+    return None
+
+
+def append_sony_nrt_meta(src, dst):
+    """Append src's Sony shooting metadata box to dst (once). Returns True when written."""
+    box = read_sony_nrt_meta(src)
+    if not box:
+        return False
+    with open(dst, "rb") as f:
+        if _find_nrtm_meta(f, os.path.getsize(dst)):
+            return False
+    with open(dst, "ab") as f:
+        f.write(box)
+    return True
+
+
+def backfill_sony_meta(video_dir, out_dir, ng_folder="_ng"):
+    """Add the Sony metadata box to already exported files that lack it (matched by file stem)."""
+    video_dir, out_dir = Path(video_dir), Path(out_dir)
+    sources = {}
+    for p in video_dir.iterdir():
+        if p.is_file() and p.suffix.lower() in VIDEO_EXT and not p.name.startswith("."):
+            sources.setdefault(p.stem, p)
+    done = skipped = missing = 0
+    for d in (out_dir, out_dir / ng_folder):
+        if not d.is_dir():
+            continue
+        for out in sorted(d.glob("*.MOV")):
+            if out.name.startswith("."):
+                continue
+            src = sources.get(out.stem)
+            if src is None:
+                missing += 1
+                continue
+            st = out.stat()
+            if append_sony_nrt_meta(src, out):
+                os.utime(out, (st.st_atime, st.st_mtime))
+                done += 1
+            else:
+                skipped += 1
+    log(f"Sony metadata backfill: added {done}, already present / no metadata {skipped}, source missing {missing}")
+    return done
+
+
 def mux(clip, wav_path, out_path, gain_db=0.0, output_format="float32", keep_camera_audio=True):
     out_path.parent.mkdir(parents=True, exist_ok=True)
     tmp = out_path.with_name("." + out_path.stem + ".partial.mov")
@@ -647,6 +744,10 @@ def mux(clip, wav_path, out_path, gain_db=0.0, output_format="float32", keep_cam
         os.chmod(tmp, 0o664)
     except OSError:
         pass
+    try:
+        append_sony_nrt_meta(clip.path, tmp)
+    except OSError as e:
+        log(f"  warning: could not copy Sony metadata: {e}")
     os.replace(tmp, out_path)
     st = os.stat(clip.path)
     os.utime(out_path, (st.st_atime, st.st_mtime))
@@ -916,6 +1017,8 @@ def main():
     ap.add_argument("--window-min", type=float, default=float(os.environ.get("WINDOW_MIN", "120")))
     ap.add_argument("--only", "--camera-glob", dest="only", default=os.environ.get("CAMERA_GLOB") or None)
     ap.add_argument("--dry-run", action="store_true", help="Analyze only without writing output files")
+    ap.add_argument("--backfill-sony-meta", action="store_true",
+                    help="Only add Sony shooting metadata (S-Log / LUT info) to existing exports, then exit")
     ap.add_argument("--force", action="store_true", help="Re-process clips even if output already exists")
     ap.add_argument("--target-lufs", type=float, default=float(os.environ.get("TARGET_LUFS", "-16.0")),
                     help="Target loudness in LUFS (0 disables normalization)")
@@ -932,6 +1035,10 @@ def main():
     ap.add_argument("--ng-language", default=os.environ.get("NG_LANGUAGE", "zh"))
     ap.add_argument("--ng-threads", type=int, default=int(os.environ.get("NG_THREADS", "2")))
     args = ap.parse_args()
+
+    if args.backfill_sony_meta:
+        backfill_sony_meta(args.video_dir, args.out_dir, args.ng_folder)
+        return 0
 
     ng = None
     if args.ng:

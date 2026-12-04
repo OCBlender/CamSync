@@ -51,6 +51,7 @@ flowchart LR
 - **Main Window**: A resizable window with a big start/stop button, live meters, Sync Now, folder shortcuts and all settings in a sidebar; the menu bar icon stays as a shortcut.
 - **Sample-Accurate Sync & Drift Compensation**: Searches only within the time window around each clip's timestamp (so all-day recordings never match look-alike sounds hours away), runs a 200 fps onset-envelope coarse search, refines with 48 kHz waveform cross-correlation, and measures head/tail clock drift on clips ≥ 60 s.
 - **Clipping-Free 32-bit Float Loudness Normalization**: Measures integrated EBU R128 loudness and applies pure linear gain to `-16 LUFS` in 32-bit float PCM — peaks above `0 dBFS` remain 100% recoverable in your NLE.
+- **Keeps Sony Shooting Metadata**: Exported `.MOV` files carry the camera's Sony NonRealTimeMeta box (S-Log3 / S-Gamut3.Cine, lens, embedded LUT) so players and NLEs still auto-apply LUTs. Backfill older exports with `camsync-cli sony-meta` or `align.py --backfill-sony-meta`.
 - **Voice-Triggered NG Take Routing**: Say a customizable phrase at the end of a ruined take (e.g. `"这条作废"`, `"bad take"`) and CamSync automatically routes it to `_ng/`.
 - **Dual Alignment Backends**:
   - **Local (macOS)**: Native Swift engine using Accelerate, AVFoundation, and Apple Speech — **zero external dependencies** (no ffmpeg or Python required).
