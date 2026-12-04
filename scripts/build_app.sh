@@ -5,7 +5,9 @@ ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT_DIR"
 
 VERSION="${VERSION:-1.0.0}"
-BUILD_NUMBER="${BUILD_NUMBER:-1}"
+# Sparkle compares CFBundleVersion with <sparkle:version> in the appcast, which release_appcast.sh
+# sets to the marketing version. They must match, or every install would look outdated forever.
+BUILD_NUMBER="${BUILD_NUMBER:-$VERSION}"
 BUILD_PATH="${BUILD_PATH:-.build-app}"
 DIST_DIR="$ROOT_DIR/dist"
 APP_NAME="CamSync"
@@ -15,7 +17,8 @@ MACOS_DIR="$CONTENTS/MacOS"
 FRAMEWORKS_DIR="$CONTENTS/Frameworks"
 RESOURCES_DIR="$CONTENTS/Resources"
 CODESIGN_IDENTITY="${CODESIGN_IDENTITY:--}"
-SPARKLE_PUBLIC_KEY="${SPARKLE_PUBLIC_KEY:-}"
+# EdDSA public key (not a secret) for verifying Sparkle updates; forks override it via the env var.
+SPARKLE_PUBLIC_KEY="${SPARKLE_PUBLIC_KEY:-pD68SsGq4GPHN3XG+p6Xv9EbRYoYf0yeCGeFoUxesMs=}"
 ENTITLEMENTS="$ROOT_DIR/scripts/CamSync.entitlements"
 
 # Extract githubOwner & bundleIdentifier from AppInfo.swift
