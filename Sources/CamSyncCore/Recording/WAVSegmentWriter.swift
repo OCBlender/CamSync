@@ -6,6 +6,11 @@ import Darwin
 /// Writes standard 44-byte RIFF/WAVE headers and updates RIFF/data chunk sizes via `pwrite`
 /// approximately once per second so even a `kill -9` leaves a valid, playable WAV file.
 /// Rotates into a new `yyyyMMdd_HHmmss.wav` segment when `segmentSeconds` is reached.
+///
+/// Segment names after the first one are derived from `first segment start + frames written`
+/// rather than the wall clock, so long recordings never accumulate a gap between the
+/// sample clock and the filename timestamps (which would split one continuous recording
+/// into separate sessions during alignment).
 public final class WAVSegmentWriter: @unchecked Sendable {
     public enum WriterError: Error, LocalizedError {
         case cannotCreateDirectory(String)
@@ -40,6 +45,8 @@ public final class WAVSegmentWriter: @unchecked Sendable {
     private var lastHeaderUpdateTime: CFAbsoluteTime = 0
     private var pcmScratch: [UInt8] = []
     private var createdURLs: [URL] = []
+    private var sessionStartDate: Date?
+    private var framesSinceSessionStart: Int64 = 0
 
     public var onSegmentRotated: ((URL) -> Void)?
 
@@ -116,6 +123,7 @@ public final class WAVSegmentWriter: @unchecked Sendable {
 
             try writeAll(fd: fd, buffer: pcmScratch, count: byteCount)
             framesInCurrentSegment += Int64(framesToWrite)
+            framesSinceSessionStart += Int64(framesToWrite)
             dataBytesInCurrentSegment += UInt64(byteCount)
             offsetFrames += framesToWrite
 
@@ -133,6 +141,19 @@ public final class WAVSegmentWriter: @unchecked Sendable {
                 }
             }
         }
+    }
+
+    /// Closes the current segment now (if it has any audio) so it can be uploaded / aligned;
+    /// the next appended samples start a new, contiguous segment.
+    /// Must be called from the same serial I/O queue as `appendInterleavedFloat`.
+    @discardableResult
+    public func rotateNow() -> URL? {
+        guard fd >= 0, framesInCurrentSegment > 0 else { return nil }
+        let finishedURL = closeCurrentSegment()
+        if let finishedURL {
+            onSegmentRotated?(finishedURL)
+        }
+        return finishedURL
     }
 
     /// Finalizes the active segment and returns all segment URLs created during this session.
@@ -262,7 +283,14 @@ public final class WAVSegmentWriter: @unchecked Sendable {
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = .current
         formatter.dateFormat = "yyyyMMdd_HHmmss"
-        let baseName = formatter.string(from: Date())
+        let start: Date
+        if let sessionStartDate {
+            start = sessionStartDate.addingTimeInterval(Double(framesSinceSessionStart) / Double(sampleRate))
+        } else {
+            start = Date()
+            sessionStartDate = start
+        }
+        let baseName = formatter.string(from: start)
 
         var candidate = outputDirectory.appendingPathComponent("\(baseName).wav")
         var suffix = 1

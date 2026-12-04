@@ -9,7 +9,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     private var menuBarController: MenuBarController!
     private var updaterController: SPUStandardUpdaterController?
 
-    private var settingsWindow: NSWindow?
+    private var mainWindow: NSWindow?
+    private let mainModel = MainWindowModel()
+    private var terminationInProgress = false
     private var onboardingWindow: NSWindow?
     private var aboutWindow: NSWindow?
 
@@ -27,7 +29,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
         menuBarController = MenuBarController(
             appState: appState,
-            onOpenSettings: { [weak self] in self?.showSettingsWindow() },
+            onOpenMain: { [weak self] in self?.showMainWindow(page: .record) },
+            onOpenSettings: { [weak self] in self?.showMainWindow(page: .recordingSettings) },
             onCheckUpdates: { [weak self] in self?.checkForUpdates() },
             onOpenAbout: { [weak self] in self?.showAboutWindow() },
             onQuit: { [weak self] in self?.quitCleanly() }
@@ -35,21 +38,35 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
         if !appState.settings.onboardingCompleted {
             showOnboardingWindow()
+        } else {
+            showMainWindow(page: .record)
+            appState.startAlwaysOnIfEnabled()
         }
     }
 
+    /// Defers termination until the last segment is uploaded and unused segments are cleaned up.
+    /// A 90 s cap keeps a hung NAS mount from blocking quit / logout forever.
     public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if appState?.isRecording == true {
-            _ = appState.stopRecording(runPostWorkflow: false)
+        guard let appState else { return .terminateNow }
+        if terminationInProgress { return .terminateLater }
+        terminationInProgress = true
+        Task { @MainActor in
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask { @MainActor in await appState.prepareForQuit() }
+                group.addTask { try? await Task.sleep(nanoseconds: 90 * 1_000_000_000) }
+                await group.next()
+                group.cancelAll()
+            }
+            NSApp.reply(toApplicationShouldTerminate: true)
         }
-        return .terminateNow
+        return .terminateLater
     }
 
     public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if let win = settingsWindow ?? onboardingWindow ?? aboutWindow {
+        if let win = mainWindow ?? onboardingWindow ?? aboutWindow {
             win.makeKeyAndOrderFront(nil)
         } else {
-            showSettingsWindow()
+            showMainWindow(page: .record)
         }
         return true
     }
@@ -65,7 +82,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     }
 
     private func updateDockPolicyAfterClose(closing: NSWindow) {
-        let others: [NSWindow?] = [settingsWindow, onboardingWindow, aboutWindow]
+        let others: [NSWindow?] = [mainWindow, onboardingWindow, aboutWindow]
         let anyOtherVisible = others.contains { win in
             guard let win, win !== closing else { return false }
             return win.isVisible
@@ -77,10 +94,17 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
     public func windowWillClose(_ notification: Notification) {
         guard let closing = notification.object as? NSWindow else { return }
-        if closing === settingsWindow {
-            settingsWindow = nil
+        if closing === mainWindow {
+            mainWindow = nil
         } else if closing === onboardingWindow {
             onboardingWindow = nil
+            // Onboarding just finished: start always-on recording and show the main window.
+            if appState.settings.onboardingCompleted {
+                DispatchQueue.main.async { [weak self] in
+                    self?.showMainWindow(page: .record)
+                    self?.appState.startAlwaysOnIfEnabled()
+                }
+            }
         } else if closing === aboutWindow {
             aboutWindow = nil
         }
@@ -90,9 +114,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     // MARK: - Actions
 
     private func quitCleanly() {
-        if appState.isRecording {
-            _ = appState.stopRecording(runPostWorkflow: false)
-        }
+        // applicationShouldTerminate stops recording, uploads and cleans up before exiting.
         NSApp.terminate(nil)
     }
 
@@ -103,29 +125,36 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         }
     }
 
-    public func showSettingsWindow() {
-        if let win = settingsWindow {
+    func showMainWindow(page: MainPage) {
+        mainModel.page = page
+        if let win = mainWindow {
             showInDockAndActivate(win)
             return
         }
 
-        let rootView = SettingsView(
+        let rootView = MainWindowView(
             appState: appState,
+            model: mainModel,
             updater: updaterController?.updater,
             onRestartOnboarding: { [weak self] in
-                self?.settingsWindow?.close()
+                self?.mainWindow?.close()
                 self?.showOnboardingWindow()
             }
         )
         let hosting = NSHostingController(rootView: rootView)
+        hosting.sizingOptions = [.minSize]
         let window = NSWindow(contentViewController: hosting)
-        window.title = L10n.tr("settings.title")
-        window.styleMask = [.titled, .closable, .miniaturizable]
-        window.setContentSize(NSSize(width: 600, height: 470))
-        window.center()
+        window.title = "CamSync"
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+        window.setContentSize(NSSize(width: 820, height: 600))
+        window.contentMinSize = NSSize(width: 640, height: 460)
         window.isReleasedWhenClosed = false
         window.delegate = self
-        self.settingsWindow = window
+        if !window.setFrameUsingName("CamSyncMainWindow") {
+            window.center()
+        }
+        window.setFrameAutosaveName("CamSyncMainWindow")
+        self.mainWindow = window
 
         showInDockAndActivate(window)
     }

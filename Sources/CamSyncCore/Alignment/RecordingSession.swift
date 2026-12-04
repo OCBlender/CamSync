@@ -115,22 +115,29 @@ public final class RecordingSession: @unchecked Sendable {
     }
 
     /// Computes a 200 fps band-pass (200–4000 Hz) energy envelope directly from the session in streaming chunks.
-    public func computeEnvelope(fps: Double = 200.0) throws -> [Double] {
+    /// - Parameters:
+    ///   - startHop: first envelope index to compute (hop = sampleRate / fps frames); default = session start.
+    ///   - endHop: one past the last envelope index; default = session end. Lets long (all-day) sessions be
+    ///     analysed only around the camera timestamp instead of reading every sample.
+    public func computeEnvelope(fps: Double = 200.0, startHop: Int = 0, endHop: Int? = nil) throws -> [Double] {
         let hop = Int(round(Double(sampleRate) / fps))
         guard hop > 0, totalFrames >= hop else { return [] }
 
-        let totalHops = totalFrames / hop
+        let allHops = totalFrames / hop
+        let h0 = max(0, min(startHop, allHops))
+        let h1 = max(h0, min(endHop ?? allHops, allHops))
+        let endFrame = h1 * hop
         var env = [Double]()
-        env.reserveCapacity(totalHops)
+        env.reserveCapacity(h1 - h0)
 
         let filter = DSP.BandpassFilter(sampleRate: Double(sampleRate), lowHz: 200.0, highHz: 4000.0)
         // Process in chunks that are exact multiples of `hop` (~10 seconds per chunk)
         let hopsPerChunk = 2000
         let chunkFrames = hopsPerChunk * hop
-        var pos = 0
+        var pos = h0 * hop
 
-        while pos + hop <= totalFrames {
-            let remainingHops = (totalFrames - pos) / hop
+        while pos + hop <= endFrame {
+            let remainingHops = (endFrame - pos) / hop
             let nHops = min(hopsPerChunk, remainingHops)
             let nFrames = nHops * hop
             let mono = try readMono(start: pos, count: nFrames)

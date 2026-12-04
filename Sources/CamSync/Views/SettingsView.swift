@@ -42,36 +42,6 @@ struct FolderPickerRow: View {
     }
 }
 
-struct SettingsView: View {
-    @ObservedObject var appState: AppState
-    let updater: SPUUpdater?
-    let onRestartOnboarding: () -> Void
-
-    var body: some View {
-        let _ = appState.languageRevision
-        TabView {
-            RecordingSettingsTab(appState: appState)
-                .tabItem { Label(L10n.tr("tab.recording"), systemImage: "mic") }
-
-            FoldersSettingsTab(appState: appState)
-                .tabItem { Label(L10n.tr("tab.folders"), systemImage: "folder") }
-
-            ProcessingSettingsTab(appState: appState)
-                .tabItem { Label(L10n.tr("tab.processing"), systemImage: "waveform.path.ecg") }
-
-            NGSettingsTab(appState: appState)
-                .tabItem { Label(L10n.tr("tab.ng"), systemImage: "scissors") }
-
-            GeneralSettingsTab(appState: appState, updater: updater, onRestartOnboarding: onRestartOnboarding)
-                .tabItem { Label(L10n.tr("tab.general"), systemImage: "gearshape") }
-        }
-        .padding(16)
-        .frame(width: 600, height: 470)
-        .onAppear { appState.beginLevelMonitoring() }
-        .onDisappear { appState.endLevelMonitoring() }
-    }
-}
-
 // MARK: - 1. Recording Tab
 
 struct RecordingSettingsTab: View {
@@ -220,6 +190,20 @@ struct RecordingSettingsTab: View {
 
             FolderPickerRow(label: L10n.tr("rec.local_dir"), path: $appState.settings.localRecordingDir)
 
+            Divider()
+
+            HStack(alignment: .top) {
+                Text("")
+                    .frame(width: 140, alignment: .trailing)
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle(L10n.tr("rec.always_record"), isOn: $appState.settings.alwaysRecord)
+                    Text(L10n.tr("rec.always_record.hint"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
             Spacer()
         }
     }
@@ -246,6 +230,22 @@ struct FoldersSettingsTab: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .padding(.leading, 163)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack {
+                Text(L10n.tr("folders.retention_days"))
+                    .frame(width: 155, alignment: .trailing)
+                Stepper(value: $appState.settings.unusedRetentionDays, in: 1...90) {
+                    Text(L10n.tr("folders.retention_days.value", appState.settings.unusedRetentionDays))
+                        .monospacedDigit()
+                }
+                Spacer()
+            }
+            Text(L10n.tr("folders.retention_days.hint"))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.leading, 163)
+                .fixedSize(horizontal: false, vertical: true)
 
             Divider()
 
@@ -331,12 +331,29 @@ struct ProcessingSettingsTab: View {
 
             Toggle(L10n.tr("proc.keep_cam_audio"), isOn: $appState.settings.keepCameraAudio)
 
-            HStack {
-                Text(L10n.tr("proc.window_minutes"))
-                Slider(value: $appState.settings.windowMinutes, in: 10 ... 720, step: 10)
-                Text("\(Int(appState.settings.windowMinutes)) min")
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text(L10n.tr("proc.window_minutes"))
+                    Spacer()
+                    TextField(
+                        "",
+                        value: Binding(
+                            get: { Int(appState.settings.windowMinutes) },
+                            set: { appState.settings.windowMinutes = Double(min(720, max(1, $0))) }
+                        ),
+                        format: .number
+                    )
+                    .textFieldStyle(.roundedBorder)
+                    .multilineTextAlignment(.trailing)
                     .monospacedDigit()
-                    .frame(width: 64, alignment: .trailing)
+                    .frame(width: 64)
+                    Stepper("", value: $appState.settings.windowMinutes, in: 1...720, step: 1)
+                        .labelsHidden()
+                }
+                Text(L10n.tr("proc.window_minutes.hint"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .formStyle(.grouped)

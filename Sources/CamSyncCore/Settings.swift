@@ -46,12 +46,16 @@ public struct CamSyncSettings: Codable, Equatable, Sendable {
     public var channelRight: Int? = 2
     /// 录音文件采样率（需与相机一致，通常 48000）
     public var sampleRate: Int = 48000
-    /// 每个 WAV 分段的分钟数，防止崩溃丢失整段
-    public var segmentMinutes: Int = 30
+    /// 每个 WAV 分段的分钟数：分段写完才会上传到 NAS，越短出片越快
+    public var segmentMinutes: Int = 5
     /// 本地录音目录
     public var localRecordingDir: String = CamSyncSettings.defaultLocalRecordingDir
     /// 停止后把录音复制到这里（例如 NAS 的 _audio 目录）；nil = 不复制
     public var uploadDir: String?
+    /// 一直录：打开 App 自动开始录音，退出时清理没和任何相机视频重叠的录音段
+    public var alwaysRecord: Bool = true
+    /// 没用的录音段在上传目录（NAS）里保留多少天后删除
+    public var unusedRetentionDays: Int = 7
 
     // MARK: 对齐
     public var alignMode: AlignMode = .local
@@ -117,6 +121,7 @@ public struct CamSyncSettings: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case inputDeviceUID, inputDeviceName, channelLeft, channelRight
         case sampleRate, segmentMinutes, localRecordingDir, uploadDir
+        case alwaysRecord, unusedRetentionDays
         case alignMode, cameraDir, outputDir, windowMinutes
         case targetLUFS, maxGainDB, audioFormat, keepCameraAudio
         case ngEnabled, ngPhrases, ngTailSeconds, ngLocale, ngFolderName
@@ -135,6 +140,8 @@ public struct CamSyncSettings: Codable, Equatable, Sendable {
         try c.encode(segmentMinutes, forKey: .segmentMinutes)
         try c.encode(localRecordingDir, forKey: .localRecordingDir)
         try c.encodeIfPresent(uploadDir, forKey: .uploadDir)
+        try c.encode(alwaysRecord, forKey: .alwaysRecord)
+        try c.encode(unusedRetentionDays, forKey: .unusedRetentionDays)
         try c.encode(alignMode, forKey: .alignMode)
         try c.encode(cameraDir, forKey: .cameraDir)
         try c.encode(outputDir, forKey: .outputDir)
@@ -166,6 +173,8 @@ public struct CamSyncSettings: Codable, Equatable, Sendable {
         segmentMinutes = try c.decodeIfPresent(Int.self, forKey: .segmentMinutes) ?? d.segmentMinutes
         localRecordingDir = try c.decodeIfPresent(String.self, forKey: .localRecordingDir) ?? d.localRecordingDir
         uploadDir = try c.decodeIfPresent(String.self, forKey: .uploadDir)
+        alwaysRecord = try c.decodeIfPresent(Bool.self, forKey: .alwaysRecord) ?? d.alwaysRecord
+        unusedRetentionDays = try c.decodeIfPresent(Int.self, forKey: .unusedRetentionDays) ?? d.unusedRetentionDays
         alignMode = try c.decodeIfPresent(AlignMode.self, forKey: .alignMode) ?? d.alignMode
         cameraDir = try c.decodeIfPresent(String.self, forKey: .cameraDir) ?? d.cameraDir
         outputDir = try c.decodeIfPresent(String.self, forKey: .outputDir) ?? d.outputDir

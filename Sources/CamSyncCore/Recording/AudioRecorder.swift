@@ -367,6 +367,23 @@ public final class AudioRecorder: @unchecked Sendable {
         }
     }
 
+    /// The WAV file currently being written, if any.
+    public var currentSegmentURL: URL? {
+        ioQueue.sync { writer?.currentSegmentURL }
+    }
+
+    /// Closes the WAV segment being written right now (after draining buffered audio) and returns it.
+    /// Recording continues seamlessly into a new segment. Returns nil when not recording to disk.
+    public func rotateSegment() -> URL? {
+        var url: URL?
+        ioQueue.sync {
+            guard self.writer != nil else { return }
+            self.drainRingBufferToDisk()
+            url = self.writer?.rotateNow()
+        }
+        return url
+    }
+
     /// Stops capture, drains remaining ring buffer samples to disk, finalizes WAV segments, and returns all segment URLs.
     @discardableResult
     public func stop() -> [URL] {

@@ -93,6 +93,8 @@ public final class AppState: ObservableObject {
     @Published public private(set) var alignProgress: String = ""
     @Published public private(set) var lastStatusMessage: String?
     @Published public private(set) var languageRevision: Int = 0
+    @Published public private(set) var isShuttingDown: Bool = false
+    @Published public private(set) var lastCleanupMessage: String?
 
     public let meterModel = LevelMeterModel()
 
@@ -108,6 +110,8 @@ public final class AppState: ObservableObject {
     private var recordingStartDate: Date?
     private var elapsedTimer: Timer?
     private var clipHoldUntil: CFAbsoluteTime = 0
+    private var uploadRequestedWhileBusy = false
+    private var alignRequestedWhileBusy = false
     private var cancellables = Set<AnyCancellable>()
 
     public var isBundledApp: Bool {
@@ -221,6 +225,11 @@ public final class AppState: ObservableObject {
         recorder.onError = { [weak self] err in
             Task { @MainActor in
                 self?.postNotification(title: L10n.tr("notif.recording_error.title"), body: err.localizedDescription)
+            }
+        }
+        recorder.onSegmentRotated = { [weak self] url in
+            Task { @MainActor in
+                await self?.handleSegmentCompleted(url)
             }
         }
 
@@ -407,24 +416,81 @@ public final class AppState: ObservableObject {
     }
 
     public func uploadPending() {
-        guard let uploadDir = settings.uploadDir, !uploadDir.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            return
-        }
+        guard let uploadDir = configuredUploadDir else { return }
         Task {
             await performUpload(specificFiles: nil, uploadDir: uploadDir)
         }
     }
 
-    private func performUpload(specificFiles: [URL]?, uploadDir: String) async {
-        guard !isUploading else { return }
+    private var configuredUploadDir: String? {
+        guard let up = settings.uploadDir, !up.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return up
+    }
+
+    /// "Sync now": closes the segment being recorded so it is uploaded / aligned right away
+    /// (recording continues in a new segment). When idle, uploads anything not yet copied.
+    public func syncNow() {
+        if isRecording, let recorder = activeRecorder {
+            // Rotation fires onSegmentRotated → handleSegmentCompleted (upload + local align).
+            DispatchQueue.global(qos: .userInitiated).async {
+                _ = recorder.rotateSegment()
+            }
+        } else {
+            uploadPending()
+            if settings.alignMode == .local {
+                Task { await runAlignmentNow() }
+            }
+        }
+    }
+
+    /// A WAV segment was finalized while recording continues (size limit reached or "sync now").
+    private func handleSegmentCompleted(_ url: URL) async {
+        if let uploadDir = configuredUploadDir {
+            await performUpload(specificFiles: nil, uploadDir: uploadDir)
+        }
+        if settings.alignMode == .local {
+            await runAlignmentNow()
+        }
+    }
+
+    /// Path of the WAV file currently being written (never uploaded or cleaned up while open).
+    private var openSegmentPaths: Set<String> {
+        guard let url = activeRecorder?.currentSegmentURL else { return [] }
+        return [url.standardizedFileURL.path]
+    }
+
+    private func performUpload(specificFiles: [URL]?, uploadDir: String, quiet: Bool = false) async {
+        guard !isUploading else {
+            uploadRequestedWhileBusy = true
+            return
+        }
         isUploading = true
         defer { isUploading = false }
 
-        let result = await UploadManager.upload(
+        var result = await UploadManager.upload(
             specificFiles: specificFiles,
             localDir: settings.localRecordingDir,
-            uploadDir: uploadDir
+            uploadDir: uploadDir,
+            excluding: openSegmentPaths
         )
+        // Segments finished while we were copying: pick them up now.
+        while uploadRequestedWhileBusy && !result.volumeUnmounted && result.errorMessage == nil {
+            uploadRequestedWhileBusy = false
+            let more = await UploadManager.upload(
+                specificFiles: nil,
+                localDir: settings.localRecordingDir,
+                uploadDir: uploadDir,
+                excluding: openSegmentPaths
+            )
+            result = UploadResult(
+                copiedCount: result.copiedCount + more.copiedCount,
+                skippedCount: more.skippedCount,
+                volumeUnmounted: more.volumeUnmounted,
+                errorMessage: more.errorMessage
+            )
+        }
+        uploadRequestedWhileBusy = false
+        if quiet && result.errorMessage == nil && !result.volumeUnmounted { return }
 
         if result.volumeUnmounted {
             postNotification(
@@ -433,7 +499,7 @@ public final class AppState: ObservableObject {
             )
         } else if let err = result.errorMessage {
             postNotification(title: L10n.tr("notif.upload_unmounted.title"), body: err)
-        } else if result.copiedCount > 0 {
+        } else if result.copiedCount > 0 && !isRecording {
             postNotification(
                 title: L10n.tr("notif.upload_done.title"),
                 body: L10n.tr("notif.upload_done.body", result.copiedCount)
@@ -442,12 +508,19 @@ public final class AppState: ObservableObject {
     }
 
     public func runAlignmentNow() async {
-        guard !isAligning else { return }
+        guard !isAligning else {
+            alignRequestedWhileBusy = true
+            return
+        }
         isAligning = true
         alignProgress = ""
         defer {
             isAligning = false
             alignProgress = ""
+            if alignRequestedWhileBusy {
+                alignRequestedWhileBusy = false
+                Task { await self.runAlignmentNow() }
+            }
         }
 
         let currentSettings = self.settings
@@ -459,7 +532,7 @@ public final class AppState: ObservableObject {
         }
 
         do {
-            let summary = try await alignmentBridge.run(settings: currentSettings, audioDirs: audioDirs) { [weak self] event in
+            let summary = try await alignmentBridge.run(settings: currentSettings, audioDirs: audioDirs, liveRecording: isRecording) { [weak self] event in
                 Task { @MainActor in
                     guard let self else { return }
                     switch event {
@@ -476,11 +549,13 @@ public final class AppState: ObservableObject {
                     }
                 }
             }
-            self.lastStatusMessage = L10n.tr("status.done_align", summary.ok, summary.ng, summary.failed)
-            postNotification(
-                title: L10n.tr("notif.align_done.title"),
-                body: L10n.tr("notif.align_done.body", summary.ok, summary.ng, summary.failed)
-            )
+            if summary.ok + summary.ng + summary.failed > 0 {
+                self.lastStatusMessage = L10n.tr("status.done_align", summary.ok, summary.ng, summary.failed)
+                postNotification(
+                    title: L10n.tr("notif.align_done.title"),
+                    body: L10n.tr("notif.align_done.body", summary.ok, summary.ng, summary.failed)
+                )
+            }
         } catch {
             self.lastStatusMessage = error.localizedDescription
             postNotification(
@@ -488,6 +563,80 @@ public final class AppState: ObservableObject {
                 body: error.localizedDescription
             )
         }
+    }
+
+    // MARK: - Always-On Recording: Launch & Quit
+
+    /// Called once after launch: starts always-on recording, then uploads leftovers and cleans up
+    /// segments from a previous run that ended without a clean quit (crash, force quit, power loss).
+    public func startAlwaysOnIfEnabled() {
+        guard settings.alwaysRecord, settings.onboardingCompleted else { return }
+        if !isRecording { startRecording() }
+        Task {
+            if let uploadDir = configuredUploadDir {
+                await performUpload(specificFiles: nil, uploadDir: uploadDir, quiet: true)
+            }
+            // Clips recorded in the final segment of the previous run (local mode aligns per segment).
+            if settings.alignMode == .local {
+                await runAlignmentNow()
+            }
+            await runCleanup()
+        }
+    }
+
+    /// Runs before the app terminates: finalize the recording, copy every finished segment to the
+    /// upload folder, then (always-on mode) delete segments no camera clip can use.
+    public func prepareForQuit() async {
+        isShuttingDown = true
+        defer { isShuttingDown = false }
+        let wasRecording = isRecording
+        if isRecording {
+            _ = stopRecording(runPostWorkflow: false)
+        }
+        if let uploadDir = configuredUploadDir, wasRecording || settings.alwaysRecord {
+            await performUpload(specificFiles: nil, uploadDir: uploadDir, quiet: true)
+        }
+        if settings.alwaysRecord {
+            await runCleanup()
+        }
+    }
+
+    /// Deletes unused segments according to `RecordingCleanup` rules.
+    public func runCleanup() async {
+        let s = settings
+        let localDir = URL(fileURLWithPath: (s.localRecordingDir as NSString).expandingTildeInPath, isDirectory: true)
+        var uploadURL: URL? = nil
+        if let up = configuredUploadDir {
+            // Unmounted NAS: treat as "no copy yet" by not passing it, but then local files must not be
+            // judged by retention days either — so skip cleanup entirely until the NAS is back.
+            guard UploadManager.isDestinationAvailable(up) else {
+                lastCleanupMessage = L10n.tr("cleanup.skipped_unmounted")
+                return
+            }
+            uploadURL = URL(fileURLWithPath: (up as NSString).expandingTildeInPath, isDirectory: true)
+        }
+        let camPath = s.cameraDir.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cameraURL = camPath.isEmpty ? nil : URL(fileURLWithPath: (camPath as NSString).expandingTildeInPath, isDirectory: true)
+
+        let plan = await RecordingCleanup.plan(
+            localDir: localDir,
+            uploadDir: uploadURL,
+            cameraDir: cameraURL,
+            ngFolderName: s.ngFolderName,
+            windowSec: s.windowMinutes * 60,
+            retentionDays: s.unusedRetentionDays,
+            excluding: openSegmentPaths
+        )
+        if plan.skippedReason != nil {
+            lastCleanupMessage = L10n.tr("cleanup.skipped_camera")
+            return
+        }
+        let fm = FileManager.default
+        var removed = 0
+        for url in plan.deleteLocal + plan.deleteRemote {
+            if (try? fm.removeItem(at: url)) != nil { removed += 1 }
+        }
+        lastCleanupMessage = L10n.tr("cleanup.done", removed, plan.keptUseful, plan.keptPending)
     }
 
     // MARK: - Launch at Login, Hotkey & Folders

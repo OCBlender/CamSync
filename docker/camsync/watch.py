@@ -163,6 +163,7 @@ def main():
     v_track = StabilityTracker(STABLE_SEC)
     a_track = StabilityTracker(STABLE_SEC)
     last_state = None
+    retry_at = None
 
     while not STOP:
         touch_health()
@@ -172,8 +173,11 @@ def main():
 
         # Trigger batch only when the set of stable files changes
         state = (frozenset(v_ready), frozenset(a_ready))
-        if a_ready and state != last_state:
+        # ...or periodically while clips are waiting for the next recording segment
+        retry_due = retry_at is not None and now >= retry_at
+        if a_ready and (state != last_state or retry_due):
             last_state = state
+            retry_at = None
             try:
                 align.process_batch(
                     video_dir=VIDEO_DIR,
@@ -191,6 +195,8 @@ def main():
                     ready_videos=v_ready,
                     ready_audios=a_ready,
                 )
+                if align.last_deferred:
+                    retry_at = time.monotonic() + 120
             except Exception as e:
                 align.log(f"[watch] batch error: {e}")
             finally:

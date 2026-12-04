@@ -35,6 +35,7 @@ public final class AlignmentBridge: @unchecked Sendable {
     public func run(
         settings: CamSyncSettings,
         audioDirs: [URL]? = nil,
+        liveRecording: Bool = false,
         onEvent: @escaping @Sendable (BridgeAlignmentEvent) -> Void
     ) async throws -> (ok: Int, ng: Int, failed: Int) {
         guard !settings.cameraDir.isEmpty, !settings.outputDir.isEmpty else {
@@ -42,6 +43,7 @@ public final class AlignmentBridge: @unchecked Sendable {
         }
 
         let job = AlignmentJob(settings: settings, audioDirs: audioDirs)
+        job.liveRecording = liveRecording
         lock.withLock { activeJob = job }
         defer { lock.withLock { activeJob = nil } }
 
@@ -69,6 +71,8 @@ public final class AlignmentBridge: @unchecked Sendable {
                 ok += 1
             case .ng:
                 ng += 1
+            case .waitingForAudio:
+                break
             default:
                 failed += 1
             }

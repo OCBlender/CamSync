@@ -47,7 +47,9 @@ flowchart LR
 
 - **Any Audio Interface & Arbitrary Channels**: CoreAudio capture from any USB/Thunderbolt/virtual interface (e.g. Topping M62 Loopback 1/2, Scarlett, Apollo) with arbitrary L/R or mono channel routing.
 - **Crash-Safe Segmented Recording**: 48 kHz / 24-bit WAV split into seamless 30-minute files (`yyyyMMdd_HHmmss.wav`), live menu bar level meters, and overload indicator.
-- **Sample-Accurate Sync & Drift Compensation**: Filters candidate recording sessions by timestamp, runs a 200 fps onset-envelope coarse search, refines with 48 kHz waveform cross-correlation, and measures head/tail clock drift on clips ≥ 60 s.
+- **Always-On Recording**: Recording starts when CamSync opens, rolls into seamless 5-minute (configurable) segments that are uploaded as they finish, and segments that match no camera clip are cleaned up on quit (kept on the NAS for 7 days so late-arriving clips still sync).
+- **Main Window**: A resizable window with a big start/stop button, live meters, Sync Now, folder shortcuts and all settings in a sidebar; the menu bar icon stays as a shortcut.
+- **Sample-Accurate Sync & Drift Compensation**: Searches only within the time window around each clip's timestamp (so all-day recordings never match look-alike sounds hours away), runs a 200 fps onset-envelope coarse search, refines with 48 kHz waveform cross-correlation, and measures head/tail clock drift on clips ≥ 60 s.
 - **Clipping-Free 32-bit Float Loudness Normalization**: Measures integrated EBU R128 loudness and applies pure linear gain to `-16 LUFS` in 32-bit float PCM — peaks above `0 dBFS` remain 100% recoverable in your NLE.
 - **Voice-Triggered NG Take Routing**: Say a customizable phrase at the end of a ruined take (e.g. `"这条作废"`, `"bad take"`) and CamSync automatically routes it to `_ng/`.
 - **Dual Alignment Backends**:
@@ -178,7 +180,10 @@ Supports `--dry-run`, `--force`, `--only "C0*.MP4"`, `--output-format pcm24`, `-
 ## FAQ
 
 **Q: What if my camera clock is off by several minutes or a timezone?**  
-A: CamSync matches any recording session within `±120 minutes` by default (configurable via Settings or `WINDOW_MIN`) and relies on audio waveform correlation for exact sync. In Docker, set `TZ` to match your Mac's timezone.
+A: CamSync matches any recording session within `±120 minutes` by default (configurable via Settings or `WINDOW_MIN`) and relies on audio waveform correlation for exact sync. The window also bounds the search range and decides which segments always-on cleanup keeps; if your camera clock is within seconds of the Mac, 5–10 minutes avoids false matches. In Docker, set `TZ` to match your Mac's timezone.
+
+**Q: Does always-on recording drift over many hours?**  
+A: No. Every clip is located in the recording independently, so total recording length doesn't matter; only the clock difference within a single clip needs compensation (see below). Segment names are derived from the first segment's start plus samples written, so long recordings never accumulate timestamp error.
 
 **Q: Will long clips (30–60+ minutes) drift out of sync?**  
 A: No. For clips ≥ 60 seconds, CamSync runs fine 48 kHz correlation at both the head and tail, measures the relative clock drift (ppm), and applies smooth crossfaded sample compensation. See [docs/how-it-works.md](docs/how-it-works.md).

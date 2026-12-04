@@ -8,6 +8,8 @@ public enum ClipStatus: Equatable, Sendable {
     case lowConfidence
     case noCameraAudio
     case noMatchingRecording
+    /// The clip runs past the end of a recording that is still being written; retried on the next batch.
+    case waitingForAudio
     case failed(String)
 
     public var displayString: String {
@@ -18,6 +20,7 @@ public enum ClipStatus: Equatable, Sendable {
         case .lowConfidence: return "低置信度"
         case .noCameraAudio: return "无相机音频"
         case .noMatchingRecording: return "无对应录音"
+        case .waitingForAudio: return "等待录音"
         case .failed(let msg): return "失败(\(msg))"
         }
     }
@@ -101,6 +104,9 @@ public final class AlignmentJob: @unchecked Sendable {
     public let settings: CamSyncSettings
     public let audioDirs: [URL]
     public let ngDetector: NGDetecting?
+    /// True while the app is still recording into the newest session. Clips that extend past the end of
+    /// that session are then deferred (no output written) instead of being muxed with a silent tail.
+    public var liveRecording: Bool = false
 
     private let cancelLock = NSLock()
     private var _isCancelled = false
@@ -156,32 +162,15 @@ public final class AlignmentJob: @unchecked Sendable {
         }
 
         // Discover video clips
-        guard let dirEntries = try? fm.contentsOfDirectory(
-            at: cameraDir,
-            includingPropertiesForKeys: [.isRegularFileKey],
-            options: [.skipsHiddenFiles]
-        ) else {
+        guard let allVideoURLs = Self.listVideoURLs(in: cameraDir, ngFolderName: settings.ngFolderName) else {
             onEvent(.log("Cannot read camera directory: \(cameraDir.path)"))
             onEvent(.finished(ok: 0, ng: 0, failed: 0))
             return []
         }
-
-        let videoURLs = dirEntries
-            .filter { url in
-                let name = url.lastPathComponent
-                if name.hasPrefix(".") || Self.ignoreDirs.contains(name) || name == settings.ngFolderName {
-                    return false
-                }
-                guard Self.videoExtensions.contains(url.pathExtension.lowercased()) else { return false }
-                let resolved = url.resolvingSymlinksInPath()
-                let isFile = (try? resolved.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) ?? false
-                guard isFile else { return false }
-                if let only, !Self.matchesGlob(name: name, pattern: only) {
-                    return false
-                }
-                return true
-            }
-            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        let videoURLs = allVideoURLs.filter { url in
+            guard let only else { return true }
+            return Self.matchesGlob(name: url.lastPathComponent, pattern: only)
+        }
 
         var clips: [ClipInfo] = []
         for url in videoURLs {
@@ -195,14 +184,14 @@ public final class AlignmentJob: @unchecked Sendable {
         }
 
         let windowSec = settings.windowMinutes * 60.0
-        var todo: [(clip: ClipInfo, cands: [RecordingSession], outURL: URL, outNGURL: URL)] = []
+        var todo: [(clip: ClipInfo, cands: [RecordingSession], camT: TimeInterval, outURL: URL, outNGURL: URL)] = []
         var skippedNoRec = 0
         var skippedDone = 0
 
         for clip in clips {
             let cands: [RecordingSession]
-            if let camDate = clip.creationDate {
-                let camT = camDate.timeIntervalSince1970
+            let camT = clip.creationDate?.timeIntervalSince1970 ?? 0
+            if clip.creationDate != nil {
                 cands = sessions.filter { camT >= $0.startTime - windowSec && camT <= $0.endTime + windowSec }
             } else {
                 cands = []
@@ -222,7 +211,7 @@ public final class AlignmentJob: @unchecked Sendable {
                 continue
             }
 
-            todo.append((clip, cands, outURL, outNGURL))
+            todo.append((clip, cands, camT, outURL, outNGURL))
         }
 
         if todo.isEmpty {
@@ -238,8 +227,23 @@ public final class AlignmentJob: @unchecked Sendable {
             try fm.createDirectory(at: outDir, withIntermediateDirectories: true)
         }
 
-        // Cache session onset curves in memory for this batch
-        var sessionOnsets: [ObjectIdentifier: [Double]] = [:]
+        // Only the part of each session around the camera timestamps (± window) is analysed, so an
+        // all-day recording costs the same as a short one and far-away look-alike sounds can't win.
+        // Compute one onset curve per session covering the union of this batch's search ranges.
+        var unionRanges: [ObjectIdentifier: (lo: Int, hi: Int)] = [:]
+        for item in todo {
+            for sess in item.cands {
+                let r = Self.searchRange(session: sess, camT: item.camT, clipDuration: item.clip.duration, windowSec: windowSec)
+                let key = ObjectIdentifier(sess)
+                if let u = unionRanges[key] {
+                    unionRanges[key] = (min(u.lo, r.lo), max(u.hi, r.hi))
+                } else {
+                    unionRanges[key] = r
+                }
+            }
+        }
+        var sessionOnsets: [ObjectIdentifier: SessionOnset] = [:]
+        let newestSessionEnd = sessions.map(\.endTime).max() ?? 0
 
         var results: [ClipResult] = []
         var csvRows: [CSVRow] = []
@@ -274,6 +278,9 @@ public final class AlignmentJob: @unchecked Sendable {
                     let alignRes = try await alignClip(
                         clip: clip,
                         candidates: item.cands,
+                        camT: item.camT,
+                        windowSec: windowSec,
+                        unionRanges: unionRanges,
                         sessionOnsets: &sessionOnsets
                     )
                     matchedSession = alignRes.session
@@ -284,7 +291,23 @@ public final class AlignmentJob: @unchecked Sendable {
                     fineVal = alignRes.fine
                     status = alignRes.status
 
-                    if status.isSuccess && !dryRun {
+                    // Clip continues past the end of the recording that is still growing:
+                    // wait for the next segment instead of writing a file with a silent tail.
+                    if status.isSuccess && liveRecording {
+                        let sess = alignRes.session
+                        let sessDur = Double(sess.totalFrames) / Double(sess.sampleRate)
+                        let clipEndInSession = alignRes.offsetA + clip.duration * alignRes.rateB
+                        // More audio is coming if this is the newest session, or if another copy of it
+                        // (e.g. local vs. upload folder) already continues past its end.
+                        let continued = sessions.contains {
+                            $0 !== sess && $0.startTime <= sess.endTime + 3.0 && $0.endTime > sess.endTime + 0.5
+                        }
+                        if clipEndInSession > sessDur - 0.5 && (sess.endTime >= newestSessionEnd - 1.0 || continued) {
+                            status = .waitingForAudio
+                        }
+                    }
+
+                    if status.isSuccess && status != .waitingForAudio && !dryRun {
                         let sess = alignRes.session
                         let totalFrames = Int(round(clip.duration * Double(sess.sampleRate)))
 
@@ -367,6 +390,10 @@ public final class AlignmentJob: @unchecked Sendable {
             )
             results.append(result)
             onEvent(.clipFinished(index: idx + 1, total: todo.count, result: result))
+            if status == .waitingForAudio {
+                onEvent(.log("  \(clip.name): waiting for the rest of the recording, will retry"))
+                continue
+            }
 
             let macTimeStr: String
             let camClockErrStr: String
@@ -416,6 +443,7 @@ public final class AlignmentJob: @unchecked Sendable {
             switch r.status {
             case .ok, .okCoarseOnly: okCount += 1
             case .ng: ngCount += 1
+            case .waitingForAudio: break
             default: failCount += 1
             }
         }
@@ -436,10 +464,29 @@ public final class AlignmentJob: @unchecked Sendable {
         let driftPPM: Double
     }
 
+    private struct SessionOnset {
+        let startHop: Int
+        let onset: [Double]
+    }
+
+    /// Envelope index range `[lo, hi)` of `session` that can contain the clip's first `coarseWin` seconds,
+    /// given the camera timestamp and the allowed clock difference `windowSec`.
+    private static func searchRange(session: RecordingSession, camT: TimeInterval, clipDuration: Double, windowSec: Double) -> (lo: Int, hi: Int) {
+        let win = min(clipDuration, coarseWin)
+        let total = session.totalFrames / Int(round(sr / fps))
+        let lo = Int(floor((camT - windowSec - session.startTime) * fps))
+        let hi = Int(ceil((camT + windowSec + win - session.startTime) * fps))
+        let cl = max(0, min(lo, total))
+        return (cl, max(cl, min(hi, total)))
+    }
+
     private func alignClip(
         clip: ClipInfo,
         candidates: [RecordingSession],
-        sessionOnsets: inout [ObjectIdentifier: [Double]]
+        camT: TimeInterval,
+        windowSec: Double,
+        unionRanges: [ObjectIdentifier: (lo: Int, hi: Int)],
+        sessionOnsets: inout [ObjectIdentifier: SessionOnset]
     ) async throws -> AlignOutcome {
         let win = min(clip.duration, Self.coarseWin)
         let clip16k = try await AudioDecoder.decodeMono(
@@ -458,16 +505,21 @@ public final class AlignmentJob: @unchecked Sendable {
 
         for sess in candidates {
             let key = ObjectIdentifier(sess)
-            let sessOnset: [Double]
-            if let cached = sessionOnsets[key] {
-                sessOnset = cached
+            let cached: SessionOnset
+            if let c = sessionOnsets[key] {
+                cached = c
             } else {
-                let env = try sess.computeEnvelope(fps: Self.fps)
-                let ons = DSP.onset(env)
-                sessionOnsets[key] = ons
-                sessOnset = ons
+                let u = unionRanges[key] ?? (0, sess.totalFrames / Int(round(Self.sr / Self.fps)))
+                let env = try sess.computeEnvelope(fps: Self.fps, startHop: u.lo, endHop: u.hi)
+                cached = SessionOnset(startHop: u.lo, onset: DSP.onset(env))
+                sessionOnsets[key] = cached
             }
-            let (peaks, ratio) = DSP.nccSearch(clip: clipOnset, session: sessOnset, fps: Self.fps)
+            let r = Self.searchRange(session: sess, camT: camT, clipDuration: clip.duration, windowSec: windowSec)
+            let a = max(0, min(r.lo - cached.startHop, cached.onset.count))
+            let b = max(a, min(r.hi - cached.startHop, cached.onset.count))
+            let slice = Array(cached.onset[a..<b])
+            var (peaks, ratio) = DSP.nccSearch(clip: clipOnset, session: slice, fps: Self.fps)
+            peaks = peaks.map { DSP.NCCPeak(index: $0.index + cached.startHop + a, value: $0.value) }
             if !hasBest || peaks[0].value > bestPeaks[0].value {
                 bestSess = sess
                 bestPeaks = peaks
@@ -596,6 +648,28 @@ public final class AlignmentJob: @unchecked Sendable {
     }
 
     // MARK: - Helpers
+
+    /// Lists camera video files directly inside `cameraDir` (skipping system / output folders), sorted by name.
+    /// Returns nil when the directory cannot be read.
+    public static func listVideoURLs(in cameraDir: URL, ngFolderName: String) -> [URL]? {
+        guard let dirEntries = try? FileManager.default.contentsOfDirectory(
+            at: cameraDir,
+            includingPropertiesForKeys: [.isRegularFileKey, .contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) else { return nil }
+
+        return dirEntries
+            .filter { url in
+                let name = url.lastPathComponent
+                if name.hasPrefix(".") || ignoreDirs.contains(name) || name == ngFolderName {
+                    return false
+                }
+                guard videoExtensions.contains(url.pathExtension.lowercased()) else { return false }
+                let resolved = url.resolvingSymlinksInPath()
+                return (try? resolved.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) ?? false
+            }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+    }
 
     private static func matchesGlob(name: String, pattern: String) -> Bool {
         fnmatch(pattern, name, 0) == 0

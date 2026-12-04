@@ -42,6 +42,14 @@ MIN_PEAK = 0.20            # Coarse minimum NCC peak
 MIN_RATIO = 1.30           # Coarse minimum peak-to-second-peak ratio
 MIN_FINE = 0.10            # Fine minimum NCC correlation
 MAX_DRIFT = 300e-6         # Ignore measured clock drift beyond 300 ppm
+# A clip that runs past the end of the newest recording is postponed (not muxed with a silent
+# tail) while that recording ended less than this many seconds ago — the Mac is probably still
+# recording and the next segment hasn't been uploaded yet.
+LIVE_GRACE_SEC = float(os.environ.get("LIVE_GRACE_SEC", "900"))
+CACHE_MAX_AGE_DAYS = float(os.environ.get("CACHE_MAX_AGE_DAYS", "30"))
+
+# Number of clips postponed by the last process_batch() call (watch.py retries while > 0).
+last_deferred = 0
 
 VIDEO_EXT = {".mp4", ".mov", ".mxf"}
 SYSTEM_IGNORE_DIRS = {"@eaDir", "#recycle", "@tmp", ".Trashes", ".Spotlight-V100"}
@@ -425,15 +433,79 @@ def decode_clip_audio(clip, start, dur):
     return np.frombuffer(run(cmd), np.float32)
 
 
-def session_envelope(sess, cache_dir):
-    f = Path(cache_dir) / f"sess_{sess.cache_key()}.npy"
+def file_envelope(path, cache_dir):
+    """200 fps envelope of a single WAV, cached on disk per file (path + size + mtime)."""
+    key = hashlib.sha1(file_key(path).encode()).hexdigest()
+    f = Path(cache_dir) / f"wav_{key}.npy"
     if f.exists():
+        try:
+            os.utime(f, None)  # mark as recently used for cache pruning
+        except OSError:
+            pass
         return np.load(f)
-    lst = Path(cache_dir) / f"sess_{sess.cache_key()}.txt"
-    lst.write_text("".join("file '{}'\n".format(w.path.replace("'", "'\\''")) for w, _ in sess.files))
-    e = envelope(["-f", "concat", "-safe", "0", "-i", str(lst)])
+    e = envelope(["-i", str(path)])
     np.save(f, e)
     return e
+
+
+SEAM_FRAMES = 3  # first 15 ms of each follow-on segment are flattened (see session_envelope)
+
+
+def session_envelope(sess, cache_dir, memo=None):
+    """Session envelope assembled from per-file envelopes.
+
+    Each file is analysed once and cached, so an all-day recording that grows by one
+    5-minute segment only costs that segment instead of re-decoding the whole day.
+    Files are placed at their exact sample offset (rounded per file, never accumulated),
+    and the <=1 frame seams are filled with the neighbouring value so they create no onsets.
+    """
+    if memo is not None and id(sess) in memo:
+        return memo[id(sess)]
+    hop48 = SR / FPS
+    total = int(sess.total // hop48)
+    out = np.zeros(total)
+    filled = 0
+    for w, off in sess.files:
+        e = file_envelope(w.path, cache_dir)
+        if off > 0 and len(e) > SEAM_FRAMES:
+            # Filter start-up transient of a separately decoded file would look like an onset.
+            e = e.copy()
+            e[:SEAM_FRAMES] = e[SEAM_FRAMES]
+        i0 = min(total, int(round(off / hop48)))
+        i1 = min(total, i0 + len(e))
+        if i0 > filled and filled > 0:
+            out[filled:i0] = out[filled - 1]
+        if i1 > i0:
+            out[i0:i1] = e[: i1 - i0]
+        filled = max(filled, i1)
+    if 0 < filled < total:
+        out[filled:] = out[filled - 1]
+    if memo is not None:
+        memo[id(sess)] = out
+    return out
+
+
+def search_range(sess, cam_t, clip_dur, window_sec):
+    """Envelope index range [lo, hi) of sess that can contain the clip's first COARSE_WIN seconds."""
+    total = int(sess.total // (SR / FPS))
+    if cam_t is None:
+        return 0, total
+    win = min(clip_dur, COARSE_WIN)
+    lo = int(np.floor((cam_t - window_sec - sess.start) * FPS))
+    hi = int(np.ceil((cam_t + window_sec + win - sess.start) * FPS))
+    lo = max(0, min(lo, total))
+    return lo, max(lo, min(hi, total))
+
+
+def prune_cache(cache_dir, max_age_days=CACHE_MAX_AGE_DAYS):
+    """Delete envelope cache files not used for max_age_days (always-on recording creates many)."""
+    cutoff = time.time() - max_age_days * 86400
+    for f in list(Path(cache_dir).glob("wav_*.npy")) + list(Path(cache_dir).glob("sess_*")):
+        try:
+            if f.stat().st_mtime < cutoff:
+                f.unlink()
+        except OSError:
+            pass
 
 
 # ---------------------------------------------------------------- Loudness & NG detection
@@ -581,12 +653,20 @@ def mux(clip, wav_path, out_path, gain_db=0.0, output_format="float32", keep_cam
 
 
 # ---------------------------------------------------------------- Alignment pipeline
-def align_clip(clip, cands, cache_dir):
+def align_clip(clip, cands, cache_dir, window_sec=None, memo=None):
     win = min(clip.dur, COARSE_WIN)
     cf = onset(envelope(["-t", f"{win:.3f}", "-i", clip.path, "-map", "0:a:0"]))
     best = None
     for s in cands:
-        peaks, ratio = ncc_search(cf, onset(session_envelope(s, cache_dir)))
+        env = session_envelope(s, cache_dir, memo)
+        # Search only around the camera timestamp: all-day sessions stay cheap and far-away
+        # look-alike sounds can't produce a false match.
+        if window_sec is not None:
+            lo, hi = search_range(s, clip.cam_t, clip.dur, window_sec)
+        else:
+            lo, hi = 0, len(env)
+        peaks, ratio = ncc_search(cf, onset(env[lo:hi]))
+        peaks = [(k + lo, v) for k, v in peaks]
         if best is None or peaks[0][1] > best[1][0][1]:
             best = (s, peaks, ratio)
     sess, peaks, ratio = best
@@ -670,9 +750,15 @@ def process_batch(
     cache_file = cache_dir / "probe_cache.json"
     cache = json.loads(cache_file.read_text()) if cache_file.exists() else {}
 
+    global last_deferred
+    last_deferred = 0
+    prune_cache(cache_dir)
+
     sessions = load_sessions(audio_dir, ready_paths=ready_audios)
     if not sessions:
         return 0, 0
+    newest_end = max(s.end for s in sessions)
+    env_memo = {}
 
     ignore_dirs = compute_ignore_dirs(video_dir, audio_dir, out_dir, ng_folder)
 
@@ -714,8 +800,18 @@ def process_batch(
                 if not c.has_audio:
                     row["status"] = "NO_AUDIO"
                 else:
-                    r = align_clip(c, cands, cache_dir)
+                    r = align_clip(c, cands, cache_dir, window_sec=W, memo=env_memo)
                     s = r["session"]
+                    clip_end = r["A"] + c.dur * r["b"]
+                    if (
+                        r["status"].startswith("OK")
+                        and clip_end > s.total / SR - 0.5
+                        and s.end >= newest_end - 1.0
+                        and time.time() - s.end < LIVE_GRACE_SEC
+                    ):
+                        last_deferred += 1
+                        log(f"  [{i}/{len(todo)}] {c.name:24s} waiting for the rest of the recording, will retry")
+                        continue
                     mac_t = s.start + r["A"]
                     row.update(
                         status=r["status"],

@@ -59,7 +59,8 @@ public enum UploadManager {
     public static func upload(
         specificFiles: [URL]? = nil,
         localDir: String,
-        uploadDir: String
+        uploadDir: String,
+        excluding: Set<String> = []
     ) async -> UploadResult {
         await Task.detached(priority: .utility) {
             let expandedUpload = (uploadDir as NSString).expandingTildeInPath
@@ -89,6 +90,8 @@ public enum UploadManager {
             var skipped = 0
 
             for src in filesToCopy {
+                // Never copy the segment that is still being recorded.
+                if excluding.contains(src.standardizedFileURL.path) { continue }
                 guard fm.fileExists(atPath: src.path) else { continue }
                 let dst = destDirURL.appendingPathComponent(src.lastPathComponent)
 

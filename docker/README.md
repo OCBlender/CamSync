@@ -107,7 +107,9 @@ docker run --rm \
 | `CAMERA_GLOB` | *(empty)* | Optional filename glob filter, e.g. `C*.MP4` |
 | `POLL_SEC` | `30` | Poll interval in seconds |
 | `STABLE_SEC` | `15` | Seconds a file's size and mtime must remain unchanged before processing |
-| `WINDOW_MIN` | `120` | Max clock difference (minutes) between camera metadata and recording timestamps |
+| `WINDOW_MIN` | `120` | Max clock difference (minutes) between camera metadata and recording timestamps; the coarse search only scans this window around each clip (5–10 recommended when the camera clock matches the Mac) |
+| `LIVE_GRACE_SEC` | `900` | A clip that runs past the end of the newest recording is postponed while that recording ended less than this many seconds ago (the Mac is probably still recording); retried every 2 minutes. Keep it above the CamSync segment length |
+| `CACHE_MAX_AGE_DAYS` | `30` | Per-WAV envelope cache files unused for this many days are deleted |
 | `TARGET_LUFS` | `-16.0` | Target EBU R128 integrated loudness; set `0` to disable gain normalization |
 | `MAX_GAIN_DB` | `20.0` | Upper bound on positive linear gain (dB) |
 | `OUTPUT_FORMAT` | `float32` | `float32` (32-bit float, no clipping) or `pcm24` (24-bit integer) |

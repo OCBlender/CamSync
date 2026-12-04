@@ -6,6 +6,7 @@ import CamSyncCore
 public final class MenuBarController: NSObject, NSMenuDelegate {
     private let statusItem: NSStatusItem
     private let appState: AppState
+    private let onOpenMain: () -> Void
     private let onOpenSettings: () -> Void
     private let onCheckUpdates: () -> Void
     private let onOpenAbout: () -> Void
@@ -18,6 +19,7 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
 
     public init(
         appState: AppState,
+        onOpenMain: @escaping () -> Void,
         onOpenSettings: @escaping () -> Void,
         onCheckUpdates: @escaping () -> Void,
         onOpenAbout: @escaping () -> Void,
@@ -25,6 +27,7 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
     ) {
         self.statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         self.appState = appState
+        self.onOpenMain = onOpenMain
         self.onOpenSettings = onOpenSettings
         self.onCheckUpdates = onCheckUpdates
         self.onOpenAbout = onOpenAbout
@@ -141,9 +144,15 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
         toggleItem.target = self
         menu.addItem(toggleItem)
 
+        let openMain = NSMenuItem(title: L10n.tr("menu.open_main"), action: #selector(handleOpenMain), keyEquivalent: "")
+        openMain.target = self
+        menu.addItem(openMain)
+
         // 2. Live status line
         let statusText: String
-        if appState.isRecording {
+        if appState.isShuttingDown {
+            statusText = L10n.tr("main.status.shutting_down")
+        } else if appState.isRecording {
             statusText = L10n.tr("status.recording", AppState.formatDuration(appState.recordingElapsed), appState.deviceStatusSummary)
         } else if appState.isAligning {
             statusText = L10n.tr("status.aligning", appState.alignProgress.isEmpty ? "…" : appState.alignProgress)
@@ -168,7 +177,7 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
 
         // 4. Upload Pending (only if uploadDir is set)
         if let uploadDir = appState.settings.uploadDir, !uploadDir.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            let uploadItem = NSMenuItem(title: L10n.tr("menu.upload_pending"), action: #selector(handleUploadPending), keyEquivalent: "")
+            let uploadItem = NSMenuItem(title: L10n.tr("main.sync_now"), action: #selector(handleUploadPending), keyEquivalent: "")
             uploadItem.target = self
             uploadItem.isEnabled = !appState.isUploading
             menu.addItem(uploadItem)
@@ -217,7 +226,8 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
 
     @objc private func handleToggleRecording() { appState.toggleRecording() }
     @objc private func handleAlignNow() { Task { await appState.runAlignmentNow() } }
-    @objc private func handleUploadPending() { appState.uploadPending() }
+    @objc private func handleUploadPending() { appState.syncNow() }
+    @objc private func handleOpenMain() { onOpenMain() }
     @objc private func handleOpenOutput() { appState.openFolder(appState.settings.outputDir) }
     @objc private func handleOpenRecordings() { appState.openFolder(appState.settings.localRecordingDir) }
     @objc private func handleOpenCamera() { appState.openFolder(appState.settings.cameraDir) }

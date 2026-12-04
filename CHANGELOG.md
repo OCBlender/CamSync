@@ -5,6 +5,22 @@ All notable changes to CamSync will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-05
+
+### Added
+- **Always-on recording** (on by default): recording starts when CamSync opens; segments default to 5 minutes and are uploaded / aligned as soon as each one finishes. On quit, segments that overlap no camera clip (± time window) are cleaned up — local copies only after an identical copy exists in the upload folder, upload-folder copies after a configurable retention (default 7 days). Nothing is deleted when the camera folder is unreadable or the NAS is unmounted. Leftovers from a crash are handled on next launch.
+- **Main window**: resizable window with a big start/stop button, live meters, Sync Now (closes the current segment immediately), folder shortcuts, and all settings merged into a sidebar.
+
+### Changed
+- Coarse alignment only searches within the time window around each clip's camera timestamp (Swift app/CLI and Docker), avoiding false matches hours away and keeping all-day sessions cheap.
+- Segment filenames after the first are derived from the session start plus samples written, so long recordings never split into separate sessions.
+- Clips that run past the end of a recording that is still being written are postponed instead of being muxed with a silent tail.
+- Docker: per-WAV envelope cache (an all-day session no longer re-decodes every file when a new segment arrives); new `LIVE_GRACE_SEC` and `CACHE_MAX_AGE_DAYS` settings.
+- Time window can be set from 1 to 720 minutes.
+
+### Fixed
+- Uploads to SMB/NAS shares failed with "no permission" because extended attributes were copied (1.0.5).
+
 ## [1.0.0] - 2026-11-30
 
 ### Added
