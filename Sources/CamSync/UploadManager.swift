@@ -40,6 +40,21 @@ public enum UploadManager {
         return true
     }
 
+    /// Copies file contents only, without extended attributes / ACLs / ownership.
+    /// `FileManager.copyItem` also copies xattrs such as `com.apple.provenance`, which
+    /// SMB shares (e.g. Synology) reject with EACCES — the whole copy then fails with
+    /// "you don't have permission", even though plain data writes are allowed.
+    static func copyDataOnly(from src: URL, to dst: URL) throws {
+        let flags = copyfile_flags_t(COPYFILE_DATA | COPYFILE_EXCL)
+        guard copyfile(src.path, dst.path, nil, flags) == 0 else {
+            let code = errno
+            throw CocoaError(.fileWriteUnknown, userInfo: [
+                NSFilePathErrorKey: dst.path,
+                NSUnderlyingErrorKey: POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO),
+            ])
+        }
+    }
+
     /// Copies specific WAV files (or all `.wav` files in `localDir` when `specificFiles == nil`) to `uploadDir`.
     public static func upload(
         specificFiles: [URL]? = nil,
@@ -91,7 +106,7 @@ public enum UploadManager {
                 let tmpDst = destDirURL.appendingPathComponent(".\(src.lastPathComponent).tmp")
                 try? fm.removeItem(at: tmpDst)
                 do {
-                    try fm.copyItem(at: src, to: tmpDst)
+                    try copyDataOnly(from: src, to: tmpDst)
                     try fm.moveItem(at: tmpDst, to: dst)
                     copied += 1
                 } catch {
