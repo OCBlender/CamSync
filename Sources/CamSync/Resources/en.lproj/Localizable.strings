@@ -158,3 +158,9 @@
 "rec.device.lock_hint" = "Recording always uses this device and never follows the system default input, so apps like PICO streaming can't redirect it. Recording pauses while it's disconnected and resumes when it's back.";
 "status.device_disconnected" = "%@ (disconnected)";
 "status.device_channels_missing" = "“%1$@” has only %2$d input channels but channel %3$d is selected; recording not started";
+
+/* Input volume guard / silence */
+"status.input_volume_restored" = "Another app (e.g. PICO streaming) set the input volume of “%@” to 0 — restored automatically";
+"notif.input_volume.title" = "Input volume restored";
+"status.silent_input" = "The recording has been pure digital silence for 20 s — check the interface input, gain and system input volume";
+"notif.silent_input.title" = "Recording is silent";

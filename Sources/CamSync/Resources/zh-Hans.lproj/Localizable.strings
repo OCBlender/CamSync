@@ -158,3 +158,9 @@
 "rec.device.lock_hint" = "录音固定使用这台设备，不跟随系统默认输入；PICO 串流等软件改了系统麦克风也不受影响。设备断开时暂停，重新连上后自动继续。";
 "status.device_disconnected" = "%@（未连接）";
 "status.device_channels_missing" = "「%1$@」只有 %2$d 个输入通道，但设置要录第 %3$d 通道，未开始录音";
+
+/* Input volume guard / silence */
+"status.input_volume_restored" = "其他软件（如 PICO 串流）把「%@」的输入音量调成了 0，已自动恢复";
+"notif.input_volume.title" = "已恢复声卡输入音量";
+"status.silent_input" = "录音已连续 20 秒完全无声（数字静音），请检查声卡输入、增益和系统输入音量";
+"notif.silent_input.title" = "录音是空的";

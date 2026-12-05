@@ -81,6 +81,12 @@ public final class AppState: ObservableObject {
                 || oldValue.sampleRate != settings.sampleRate {
                 restartMonitorIfActive()
             }
+            if oldValue.inputDeviceUID != settings.inputDeviceUID
+                || oldValue.inputDeviceName != settings.inputDeviceName
+                || oldValue.channelLeft != settings.channelLeft
+                || oldValue.channelRight != settings.channelRight {
+                updateVolumeGuard()
+            }
         }
     }
 
@@ -117,6 +123,11 @@ public final class AppState: ObservableObject {
     private var userStoppedManually = false
     private var activeDeviceUID: String?
     private var alignRequestedWhileBusy = false
+    private let volumeGuard = InputVolumeGuard()
+    private var lastVolumeRestoreNotice: Date?
+    /// Last time the recording had any signal above digital silence.
+    private var lastSignalTime: CFAbsoluteTime = 0
+    private var silenceWarned = false
     private var cancellables = Set<AnyCancellable>()
 
     public var isBundledApp: Bool {
@@ -129,6 +140,10 @@ public final class AppState: ObservableObject {
         self.settings = loaded
         self.inputDevices = deviceManager.inputDevices
         lockDeviceIfNeeded()
+        volumeGuard.onRestored = { [weak self] detail in
+            Task { @MainActor in self?.handleInputVolumeRestored(detail) }
+        }
+        updateVolumeGuard()
 
         deviceManager.$inputDevices
             .receive(on: DispatchQueue.main)
@@ -182,6 +197,26 @@ public final class AppState: ObservableObject {
         persistSettings() // didSet doesn't fire when this runs from init
     }
 
+    /// Guards the locked device's input volume / mute against other apps (PICO streaming sets it to 0).
+    private func updateVolumeGuard() {
+        guard let uid = settings.inputDeviceUID, !uid.isEmpty, let dev = resolvedDevice else {
+            volumeGuard.stop()
+            return
+        }
+        volumeGuard.watch(deviceID: dev.id, channels: [settings.channelLeft, settings.channelRight].compactMap { $0 })
+    }
+
+    private func handleInputVolumeRestored(_ detail: String) {
+        let name = resolvedDevice?.name ?? settings.inputDeviceName ?? ""
+        let msg = L10n.tr("status.input_volume_restored", name)
+        lastStatusMessage = msg
+        // Notify at most every 10 minutes in case another app keeps fighting over the volume.
+        if lastVolumeRestoreNotice.map({ Date().timeIntervalSince($0) > 600 }) ?? true {
+            lastVolumeRestoreNotice = Date()
+            postNotification(title: L10n.tr("notif.input_volume.title"), body: msg)
+        }
+    }
+
     public var deviceStatusSummary: String {
         guard let dev = resolvedDevice else {
             if let name = settings.inputDeviceName ?? settings.inputDeviceUID, !name.isEmpty {
@@ -217,6 +252,7 @@ public final class AppState: ObservableObject {
     /// Audio interface plugged / unplugged.
     private func handleDeviceListChanged() {
         lockDeviceIfNeeded()
+        updateVolumeGuard()
         if isRecording, let uid = activeDeviceUID, !inputDevices.contains(where: { $0.uid == uid }) {
             // Interface unplugged: finalize and upload what was recorded, resume when it's back.
             stopRecording()
@@ -312,6 +348,9 @@ public final class AppState: ObservableObject {
             try recorder.start(config: config)
             self.activeRecorder = recorder
             self.activeDeviceUID = dev.uid
+            self.lastSignalTime = CFAbsoluteTimeGetCurrent()
+            self.silenceWarned = false
+            volumeGuard.enforce()
             self.isRecording = true
             self.recordingStartDate = Date()
             self.recordingElapsed = 0
@@ -463,6 +502,26 @@ public final class AppState: ObservableObject {
             isClipping = nextClip
         }
         meterModel.update(from: snap, clipping: nextClip, now: now)
+        checkDigitalSilence(snap, now: now)
+    }
+
+    /// Warns when a recording is pure digital silence (all-zero samples) for 20 s. A real input
+    /// always has some noise floor, so this means the interface is muted / zeroed somewhere.
+    private func checkDigitalSilence(_ snap: MeterSnapshot, now: CFAbsoluteTime) {
+        guard isRecording else { return }
+        if (snap.peakDB.max() ?? -96) > -95 {
+            lastSignalTime = now
+            if silenceWarned {
+                silenceWarned = false
+                if lastStatusMessage == L10n.tr("status.silent_input") { lastStatusMessage = nil }
+            }
+            return
+        }
+        guard !silenceWarned, now - lastSignalTime > 20 else { return }
+        silenceWarned = true
+        volumeGuard.enforce()
+        lastStatusMessage = L10n.tr("status.silent_input")
+        postNotification(title: L10n.tr("notif.silent_input.title"), body: L10n.tr("status.silent_input"))
     }
 
     // MARK: - Post-Stop Workflow, Upload & Alignment

@@ -5,6 +5,12 @@ All notable changes to CamSync will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.4] - 2026-12-05
+
+### Fixed
+- **Input volume guard**: PICO Streaming Service sets the audio interface's system input volume to 0 when streaming starts, so the interface delivered all-zero audio and recordings came out empty. CamSync now watches the locked device's input volume / mute (master and recorded channels) and restores a 0 volume to 100 % / clears mute immediately, with a notification.
+- Recordings that are pure digital silence for 20 s now raise a notification and status message instead of going unnoticed.
+
 ## [1.1.3] - 2026-12-05
 
 ### Fixed
